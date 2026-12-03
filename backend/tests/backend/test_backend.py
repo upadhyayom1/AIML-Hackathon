@@ -84,6 +84,7 @@ def env_setup(pg_schema_ready, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
     db_mod.reset_db_cache()
     auth_mod.login_limiter.reset()
+    auth_mod.signup_limiter.reset()
 
     # Clean application tables cleanly between tests (audit_logs cannot be deleted due to trigger,
     # so tests assert on newly created audit records or unique IDs).
@@ -250,6 +251,86 @@ def test_auth_login_roles_expired_disabled_and_rate_limit(env_setup):
         )
         assert "USER_CREATED" in actions
         assert "ROLE_CHANGED" in actions
+
+
+def test_auth_signup_portals_and_rbac_guards(env_setup):
+    client: TestClient = env_setup["client"]
+    auth_mod.signup_limiter.reset()
+
+    # Student signup requires roll_number
+    missing_roll = client.post(
+        "/api/auth/signup",
+        json={
+            "username": "stu_noroll",
+            "password": "StrongPassword!1",
+            "display_name": "Student No Roll",
+            "portal": "STUDENT",
+        },
+    )
+    assert missing_roll.status_code == 400
+    assert missing_roll.json()["code"] == "ROLL_NUMBER_REQUIRED"
+
+    # Student signup succeeds & opens STUDENT role
+    stu_resp = client.post(
+        "/api/auth/signup",
+        json={
+            "username": "stu_new",
+            "password": "StrongPassword!1",
+            "display_name": "Riya Verma",
+            "portal": "STUDENT",
+            "roll_number": "22btcs105",
+        },
+    )
+    assert stu_resp.status_code == 201, stu_resp.text
+    stu_data = stu_resp.json()
+    assert stu_data["user"]["role"] == "STUDENT"
+    assert stu_data["user"]["roll_number"] == "22BTCS105"
+    assert client.get("/api/auth/me", headers=_auth_header(stu_data["access_token"])).status_code == 200
+    assert client.get("/api/audit", headers=_auth_header(stu_data["access_token"])).status_code == 403
+
+    # Department signup rejects ADMIN escalation
+    admin_attempt = client.post(
+        "/api/auth/signup",
+        json={
+            "username": "rogue_admin",
+            "password": "StrongPassword!1",
+            "display_name": "Rogue Admin",
+            "portal": "DEPARTMENT",
+            "department_role": "ADMIN",
+        },
+    )
+    assert admin_attempt.status_code == 422
+
+    # Department signup succeeds with FACULTY/STAFF/VIEWER
+    dept_resp = client.post(
+        "/api/auth/signup",
+        json={
+            "username": "dept_faculty",
+            "password": "StrongPassword!1",
+            "display_name": "Dr. Kavita Rao",
+            "portal": "DEPARTMENT",
+            "department_role": "FACULTY",
+        },
+    )
+    assert dept_resp.status_code == 201, dept_resp.text
+    dept_data = dept_resp.json()
+    assert dept_data["user"]["role"] == "FACULTY"
+    assert dept_data["user"]["roll_number"] is None
+    assert client.get("/api/documents", headers=_auth_header(dept_data["access_token"])).status_code == 200
+    assert client.get("/api/audit", headers=_auth_header(dept_data["access_token"])).status_code == 403
+
+    # Duplicate username rejected
+    dup = client.post(
+        "/api/auth/signup",
+        json={
+            "username": "dept_faculty",
+            "password": "StrongPassword!1",
+            "display_name": "Duplicate",
+            "portal": "DEPARTMENT",
+        },
+    )
+    assert dup.status_code == 409
+    assert dup.json()["code"] == "USERNAME_EXISTS"
 
 
 # ---------------------------------------------------------------------------

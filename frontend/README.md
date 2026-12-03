@@ -1,4 +1,4 @@
-# Folio — Smart Department Document Hub frontend
+# CampusVault — Smart Department Document Hub frontend
 
 A minimalist React and TypeScript frontend prototype for the Smart Department Document Hub challenge.
 

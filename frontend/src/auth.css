@@ -1,0 +1,41 @@
+.auth-shell{min-height:100vh;display:grid;place-items:center;padding:32px 20px;background:radial-gradient(circle at 12% 14%,#e8f0e6 0,transparent 42%),radial-gradient(circle at 88% 85%,#e9efe9 0,transparent 38%),#f5f6f2}
+.auth-frame{width:min(980px,100%);display:grid;grid-template-columns:1.05fr minmax(340px,430px);gap:44px;align-items:center}
+.auth-intro{padding:8px 4px}
+.auth-brand{display:flex;align-items:center;gap:12px;margin-bottom:28px}
+.auth-brand strong{font-family:Manrope,sans-serif;font-size:22px;letter-spacing:-.8px;line-height:1;display:block;color:#1f2927}
+.auth-brand small{font-size:9px;color:#81908a;letter-spacing:2px;font-weight:800;display:block;margin-top:4px}
+.auth-intro h1{font-family:Manrope,sans-serif;font-size:34px;line-height:1.18;letter-spacing:-1.4px;color:#1f2f28;margin:0}
+.auth-intro>p{color:#6d7d73;font-size:15px;line-height:1.6;margin:14px 0 28px;max-width:440px}
+.auth-portals{display:grid;gap:12px}
+.auth-portal-info{display:flex;align-items:flex-start;gap:13px;background:#fff;border:1px solid #e7ece6;border-radius:11px;padding:15px 16px;box-shadow:0 2px 10px #18362605}
+.auth-portal-icon{flex:0 0 36px;width:36px;height:36px;border-radius:9px;display:grid;place-items:center;background:#e8f1eb;color:#1b5949}
+.auth-portal-icon.student{background:#e7eff2;color:#4a7383}
+.auth-portal-info strong{display:block;font-size:13px;color:#24312b;margin-bottom:3px}
+.auth-portal-info small{display:block;font-size:12px;color:#7e8d83;line-height:1.45}
+.auth-card{background:#fff;border:1px solid #e4eae2;border-radius:14px;padding:26px;box-shadow:0 12px 34px #1836260e}
+.auth-tabs{display:grid;grid-template-columns:1fr 1fr;gap:6px;background:#f1f5ef;border-radius:9px;padding:4px;margin-bottom:22px}
+.auth-tabs button{border:0;background:transparent;min-height:36px;border-radius:7px;font-size:13px;font-weight:700;color:#6f8074;transition:background .18s,color .18s}
+.auth-tabs button.active{background:#fff;color:#1b5949;box-shadow:0 1px 5px #233d2d16}
+.auth-form{display:grid;gap:15px}
+.auth-field{display:grid;gap:6px}
+.auth-field label{font-size:12px;font-weight:700;color:#33423a}
+.auth-field input,.auth-field select{width:100%;height:41px;border:1px solid #dce5df;border-radius:8px;padding:0 12px;font-size:13px;color:#24312b;background:#fcfdfb;transition:border-color .15s,background .15s}
+.auth-field input:focus,.auth-field select:focus{outline:none;border-color:#2c7156;background:#fff;box-shadow:0 0 0 3px #9ccfc344}
+.auth-password-wrap{position:relative;display:flex;align-items:center}
+.auth-password-wrap input{padding-right:40px}
+.auth-password-toggle{position:absolute;right:8px;border:0;background:transparent;color:#7d8d83;display:grid;place-items:center;padding:5px;border-radius:6px}
+.auth-password-toggle:hover{color:#1b5949;background:#edf3ed}
+.auth-portal-picker{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.auth-portal-option{border:1px solid #dce5df;background:#fafcf9;border-radius:9px;padding:10px 11px;text-align:left;display:flex;align-items:center;gap:9px;color:#55665c;transition:border-color .15s,background .15s,color .15s}
+.auth-portal-option.selected{border-color:#205b4d;background:#edf5ef;color:#184a3d}
+.auth-portal-option strong{display:block;font-size:12px;color:inherit}
+.auth-portal-option small{display:block;font-size:10px;color:#7e8e83;margin-top:2px}
+.auth-hint{font-size:11px;color:#7b8a80;line-height:1.4;margin-top:1px}
+.auth-error{background:#fcf1ee;border:1px solid #eccbc3;color:#8e3b2e;border-radius:8px;padding:10px 12px;font-size:12px;line-height:1.45;display:flex;align-items:flex-start;gap:8px}
+.auth-error svg{flex:0 0 auto;margin-top:1px}
+.auth-submit{width:100%;min-height:42px;margin-top:4px}
+.auth-footer-note{margin:16px 0 0;padding-top:14px;border-top:1px solid #eff2ed;display:flex;align-items:center;gap:7px;font-size:11px;color:#86968b;line-height:1.45}
+.auth-footer-note svg{flex:0 0 auto;color:#628f6c}
+.auth-loading{min-height:100vh;display:grid;place-items:center;background:#f5f6f2;color:#53665a;font-size:14px;font-weight:600}
+@media(max-width:860px){.auth-frame{grid-template-columns:1fr;gap:24px;max-width:460px}.auth-intro h1{font-size:27px}.auth-intro>p{margin-bottom:18px}}
+@media(max-width:460px){.auth-card{padding:20px 16px}.auth-portal-picker{grid-template-columns:1fr}}

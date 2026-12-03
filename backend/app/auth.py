@@ -5,7 +5,7 @@ import time
 import uuid
 from collections import defaultdict, deque
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import Any, Literal
 
 import jwt
 import sqlalchemy as sa
@@ -69,6 +69,7 @@ class _InMemoryLoginLimiter:
 
 
 login_limiter = _InMemoryLoginLimiter()
+signup_limiter = _InMemoryLoginLimiter()
 
 
 def hash_password(password: str) -> str:
@@ -291,6 +292,15 @@ class LoginRequest(BaseModel):
     password: str = Field(min_length=1, max_length=256)
 
 
+class SignupRequest(BaseModel):
+    username: str = Field(min_length=2, max_length=64)
+    password: str = Field(min_length=8, max_length=256)
+    display_name: str = Field(min_length=1, max_length=128)
+    portal: Literal["STUDENT", "DEPARTMENT"] = "STUDENT"
+    department_role: Literal["STAFF", "FACULTY", "VIEWER"] | None = None
+    roll_number: str | None = Field(default=None, max_length=64)
+
+
 class UserOut(BaseModel):
     id: str
     username: str
@@ -360,6 +370,78 @@ def login(
         raise AppError(401, "INVALID_CREDENTIALS", "Invalid username or password")
     if not user.active:
         raise AppError(401, "INVALID_CREDENTIALS", "Invalid username or password")
+
+    token = create_access_token(user.id)
+    return LoginResponse(
+        access_token=token,
+        token_type="bearer",
+        expires_in=settings.jwt_ttl_minutes * 60,
+        user=serialize_user(user),
+    )
+
+
+@auth_router.post("/auth/signup", response_model=LoginResponse, status_code=201)
+def signup(
+    payload: SignupRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> LoginResponse:
+    settings = get_settings()
+    client_host = request.client.host if request.client else "unknown"
+    norm_user = normalize_username(payload.username)
+    if len(norm_user) < 2:
+        raise AppError(400, "INVALID_USERNAME", "Username must be at least 2 characters")
+
+    display_name = payload.display_name.strip()
+    if not display_name:
+        raise AppError(400, "INVALID_DISPLAY_NAME", "Display name is required")
+
+    if not signup_limiter.check_and_record(
+        client_host,
+        max_attempts=settings.login_rate_limit_max,
+        window_seconds=settings.login_rate_limit_window_seconds,
+    ):
+        raise AppError(429, "RATE_LIMITED", "Too many signup attempts. Please try again later.")
+
+    if payload.portal == "STUDENT":
+        role = "STUDENT"
+        norm_roll = normalize_roll(payload.roll_number)
+        if not norm_roll:
+            raise AppError(400, "ROLL_NUMBER_REQUIRED", "Student accounts require a valid roll number")
+    else:
+        role = payload.department_role or "VIEWER"
+        norm_roll = None
+
+    if db.scalar(sa.select(User.id).where(User.username == norm_user)) is not None:
+        raise AppError(409, "USERNAME_EXISTS", "Username already exists")
+    if norm_roll and db.scalar(sa.select(User.id).where(User.roll_number == norm_roll)) is not None:
+        raise AppError(409, "ROLL_NUMBER_EXISTS", "Roll number already assigned to another account")
+
+    user = User(
+        username=norm_user,
+        password_hash=hash_password(payload.password),
+        display_name=display_name,
+        role=role,
+        roll_number=norm_roll,
+        active=True,
+    )
+    db.add(user)
+    db.flush()
+    record_audit(
+        db,
+        action="USER_CREATED",
+        actor_id=user.id,
+        actor_label="SELF_SIGNUP",
+        details={
+            "target_user_id": str(user.id),
+            "username": user.username,
+            "role": user.role,
+            "portal": payload.portal,
+            "active": user.active,
+        },
+    )
+    db.commit()
+    db.refresh(user)
 
     token = create_access_token(user.id)
     return LoginResponse(
