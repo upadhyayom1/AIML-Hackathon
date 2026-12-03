@@ -101,6 +101,10 @@ function formatDiffVal(val: unknown): string {
   return String(val)
 }
 
+function formatLabel(value: string): string {
+  return value.replace(/_/g, ' ').toLowerCase().replace(/\b\w/g, c => c.toUpperCase())
+}
+
 export default function DocumentDrawer({
   token,
   user,
@@ -170,7 +174,15 @@ export default function DocumentDrawer({
   // Delete confirmation (Admin)
   const [deleteConfirm, setDeleteConfirm] = useState(false)
   const [deleteReason, setDeleteReason] = useState('')
-  const [confirmDeleteDoc, setConfirmDeleteDoc] = useState(false)
+  const dialogRef = useRef<HTMLDialogElement>(null)
+  const pressedOutsideRef = useRef(false)
+
+  useEffect(() => {
+    const dialog = dialogRef.current
+    if (dialog && !dialog.open) {
+      dialog.showModal()
+    }
+  }, [])
 
   function syncForms(d: DocumentOut) {
     setMetaTitle(d.title)
@@ -517,422 +529,473 @@ export default function DocumentDrawer({
     ['Doc / Project ref', [metaObj.document_reference, metaObj.project_reference].filter(x => typeof x === 'string').join(' · ') || '—'],
   ]
 
-  return (
-    <div className="drawer-backdrop" onMouseDown={onClose}>
-      <aside className="detail-drawer inspector-wide" onMouseDown={e => e.stopPropagation()} aria-label="Document details">
-        <div className="drawer-top">
-          <span>DOCUMENT INSPECTOR · SCAN, OCR &amp; REVISION WORKSPACE</span>
-          <button className="icon-button" aria-label="Close details" onClick={onClose}><X size={20}/></button>
-        </div>
+  const visibleExtractedPairs = extractedPairs.filter(([, value]) => value !== '—')
 
-        {loading ? (
+  function isOutsideDialog(e: React.PointerEvent<HTMLDialogElement>) {
+    const dialog = dialogRef.current
+    if (!dialog) return false
+    const r = dialog.getBoundingClientRect()
+    return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom
+  }
+
+  return (
+    <dialog
+      ref={dialogRef}
+      className="detail-drawer inspector-wide inspector-dialog"
+      aria-label={doc ? doc.title : 'Document details'}
+      {...({ closedby: 'any' } as Record<string, string>)}
+      onClose={onClose}
+      onPointerDown={e => { pressedOutsideRef.current = isOutsideDialog(e) }}
+      onPointerUp={e => {
+        if (pressedOutsideRef.current && isOutsideDialog(e)) {
+          pressedOutsideRef.current = false
+          dialogRef.current?.close()
+        } else {
+          pressedOutsideRef.current = false
+        }
+      }}
+    >
+      {loading ? (
+        <>
+          <div className="inspector-header minimal">
+            <span className="muted-copy">Loading document…</span>
+            <button type="button" className="icon-button" aria-label="Close details" onClick={onClose}><X size={19}/></button>
+          </div>
           <div className="drawer-empty">Loading document details…</div>
-        ) : error || !doc ? (
+        </>
+      ) : error || !doc ? (
+        <>
+          <div className="inspector-header minimal">
+            <span className="muted-copy">Document unavailable</span>
+            <button type="button" className="icon-button" aria-label="Close details" onClick={onClose}><X size={19}/></button>
+          </div>
           <div className="drawer-empty">{error || 'Document not found.'}</div>
-        ) : (
-          <>
-            <div className="inspector-header">
-              <div className="inspector-title-wrap">
-                <span className="file-icon large" style={{ marginBottom: 0 }}><FileText size={25}/></span>
-                <div style={{ minWidth: 0 }}>
-                  <h2>{doc.title}</h2>
-                  <p>
-                    {doc.active_version?.original_filename || 'Pending processing'}
-                    {doc.active_version ? ` · v${doc.active_version.version_number}` : ''}
-                    {' · '}{doc.category} · {doc.group} · {doc.status}
-                    {doc.archived_at ? ' · ARCHIVED' : ''}
-                  </p>
-                </div>
-              </div>
-              <div className="drawer-actions" style={{ marginTop: 0 }}>
-                {doc.active_version_id && (
-                  <>
-                    <button className="secondary-button compact-btn" onClick={() => void openOrDownloadFile(false, previewVersionId)}>
-                      <ExternalLink size={14}/> Open PDF / file
-                    </button>
-                    <button className="secondary-button compact-btn" onClick={() => void openOrDownloadFile(true, previewVersionId)}>
-                      <Download size={14}/> Download
-                    </button>
-                  </>
-                )}
+        </>
+      ) : (
+        <>
+          <div className="inspector-header">
+            <div className="inspector-title-wrap">
+              <span className="file-icon inspector-icon"><FileText size={20}/></span>
+              <div style={{ minWidth: 0 }}>
+                <h2>{doc.title}</h2>
+                <p>
+                  {doc.active_version?.original_filename || 'Pending processing'}
+                  {doc.active_version ? ` · v${doc.active_version.version_number}` : ''}
+                  {' · '}{formatLabel(doc.category)}
+                  {' · '}{doc.status === 'READY' ? 'Classified' : formatLabel(doc.status)}
+                  {doc.archived_at ? ' · Archived' : ''}
+                </p>
               </div>
             </div>
-
-            {pendingJob && (
-              <div className="revision-progress-banner" role="status">
-                <span>
-                  Revision v{pendingJob.versionNumber}: {pendingJob.job ? `${pendingJob.job.status} (${pendingJob.job.progress}%)` : 'QUEUED'}
-                </span>
-                {pendingJob.job?.status === 'FAILED' && (
-                  <button className="secondary-button compact-btn" onClick={() => void handleRetryVersionJob(pendingJob.jobId, pendingJob.versionNumber)}>
-                    <RotateCcw size={13}/> Retry v{pendingJob.versionNumber}
+            <div className="inspector-header-actions">
+              {doc.active_version_id && (
+                <>
+                  <button type="button" className="secondary-button compact-btn" onClick={() => void openOrDownloadFile(false, previewVersionId)}>
+                    <ExternalLink size={14}/> Open
                   </button>
-                )}
-              </div>
-            )}
+                  <button type="button" className="secondary-button compact-btn" onClick={() => void openOrDownloadFile(true, previewVersionId)}>
+                    <Download size={14}/> Download
+                  </button>
+                </>
+              )}
+              <button type="button" className="icon-button" aria-label="Close details" onClick={onClose}><X size={19}/></button>
+            </div>
+          </div>
 
-            <div className="drawer-tabs" role="tablist">
-              <button className={isWorkspaceTab ? 'active' : ''} onClick={() => setTab('overview')}>
-                Scan, OCR &amp; Fields
-              </button>
-              <button className={tab === 'versions' ? 'active' : ''} onClick={() => setTab('versions')}>
-                Versions ({versions.length})
-              </button>
-              <button className={tab === 'related' ? 'active' : ''} onClick={() => setTab('related')}>
-                Related ({related.length})
-              </button>
-              {canViewAudit && (
-                <button className={tab === 'audit' ? 'active' : ''} onClick={() => setTab('audit')}>
-                  Audit trail ({docAudit.length})
+          {pendingJob && (
+            <div className="revision-progress-banner" role="status">
+              <span>
+                Revision v{pendingJob.versionNumber}: {pendingJob.job ? `${pendingJob.job.status} (${pendingJob.job.progress}%)` : 'QUEUED'}
+              </span>
+              {pendingJob.job?.status === 'FAILED' && (
+                <button type="button" className="secondary-button compact-btn" onClick={() => void handleRetryVersionJob(pendingJob.jobId, pendingJob.versionNumber)}>
+                  <RotateCcw size={13}/> Retry v{pendingJob.versionNumber}
                 </button>
               )}
             </div>
+          )}
 
-            <div className="drawer-body">
-              {isWorkspaceTab && (
-                <div className="inspector-grid">
-                  {/* Column 1: Scan Preview */}
-                  <section className="inspector-pane" aria-label="Scan preview">
-                    <div className="inspector-pane-head">
-                      <h3>Scan preview{activePreviewVer ? ` · v${activePreviewVer.version_number}` : ''}</h3>
-                      <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                        {versions.length > 1 && (
-                          <select
-                            aria-label="Preview version"
-                            value={previewVersionId || doc.active_version_id || ''}
-                            onChange={e => {
-                              const val = e.target.value
-                              setPreviewVersionId(val && val !== doc.active_version_id ? val : undefined)
-                              setPageNumber(1)
-                            }}
-                            style={{ height: 30, borderRadius: 6, border: '1px solid #d9e3dc', fontSize: 11, padding: '0 6px' }}
-                          >
-                            {versions.map(v => (
-                              <option key={v.id} value={v.id}>
-                                v{v.version_number}{v.id === doc.active_version_id ? ' (active)' : v.id === doc.pending_version_id ? ' (pending)' : ''}
-                              </option>
-                            ))}
-                          </select>
-                        )}
-                        <button
-                          type="button"
-                          className="secondary-button compact-btn"
-                          title={scanZoomed ? 'Fit to width' : 'Zoom in'}
-                          onClick={() => setScanZoomed(z => !z)}
+          <div className="drawer-tabs" role="tablist">
+            <button type="button" className={isWorkspaceTab ? 'active' : ''} onClick={() => setTab('overview')}>
+              Overview
+            </button>
+            <button type="button" className={tab === 'versions' ? 'active' : ''} onClick={() => setTab('versions')}>
+              Versions ({versions.length})
+            </button>
+            <button type="button" className={tab === 'related' ? 'active' : ''} onClick={() => setTab('related')}>
+              Related ({related.length})
+            </button>
+            {canViewAudit && (
+              <button type="button" className={tab === 'audit' ? 'active' : ''} onClick={() => setTab('audit')}>
+                Audit ({docAudit.length})
+              </button>
+            )}
+          </div>
+
+          <div className="drawer-body">
+            {isWorkspaceTab && (
+              <div className="inspector-grid">
+                {/* Column 1: Scan Preview */}
+                <section className="inspector-pane" aria-label="Scan preview">
+                  <div className="inspector-pane-head">
+                    <h3>Scan{activePreviewVer ? ` · v${activePreviewVer.version_number}` : ''}</h3>
+                    <div className="inspector-pane-controls">
+                      {versions.length > 1 && (
+                        <select
+                          aria-label="Preview version"
+                          value={previewVersionId || doc.active_version_id || ''}
+                          onChange={e => {
+                            const val = e.target.value
+                            setPreviewVersionId(val && val !== doc.active_version_id ? val : undefined)
+                            setPageNumber(1)
+                          }}
+                          className="inspector-mini-select"
                         >
-                          {scanZoomed ? <ZoomOut size={13}/> : <ZoomIn size={13}/>}
+                          {versions.map(v => (
+                            <option key={v.id} value={v.id}>
+                              v{v.version_number}{v.id === doc.active_version_id ? ' (active)' : v.id === doc.pending_version_id ? ' (pending)' : ''}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                      <div className="page-nav-inline">
+                        <button type="button" className="icon-button compact-icon-btn" aria-label="Previous page" disabled={pageNumber <= 1 || scanLoading} onClick={() => setPageNumber(p => Math.max(1, p - 1))}>
+                          <ChevronLeft size={14}/>
+                        </button>
+                        <span>p.{pageNumber}</span>
+                        <button type="button" className="icon-button compact-icon-btn" aria-label="Next page" disabled={scanLoading} onClick={() => setPageNumber(p => p + 1)}>
+                          <ChevronRight size={14}/>
                         </button>
                       </div>
-                    </div>
-
-                    <div className="page-nav" style={{ marginBottom: 4 }}>
-                      <button className="secondary-button compact-btn" disabled={pageNumber <= 1 || scanLoading} onClick={() => setPageNumber(p => Math.max(1, p - 1))}>
-                        <ChevronLeft size={14}/> Prev
+                      <button
+                        type="button"
+                        className="icon-button compact-icon-btn"
+                        aria-label={scanZoomed ? 'Fit to width' : 'Zoom in'}
+                        title={scanZoomed ? 'Fit to width' : 'Zoom in'}
+                        onClick={() => setScanZoomed(z => !z)}
+                      >
+                        {scanZoomed ? <ZoomOut size={14}/> : <ZoomIn size={14}/>}
                       </button>
-                      <span>Page {pageNumber}</span>
-                      <button className="secondary-button compact-btn" disabled={scanLoading} onClick={() => setPageNumber(p => p + 1)}>
-                        Next <ChevronRight size={14}/>
-                      </button>
                     </div>
+                  </div>
 
-                    <div className="scan-frame">
-                      {scanLoading ? (
-                        <p className="muted-copy" style={{ margin: 'auto' }}>Rendering scan…</p>
-                      ) : scanError ? (
-                        <p className="muted-copy" style={{ margin: 'auto' }}>{scanError}</p>
-                      ) : scanUrl ? (
-                        <img
-                          src={scanUrl}
-                          alt={`Document page ${pageNumber} scan`}
-                          className={`scan-image ${scanZoomed ? 'zoomed' : ''}`}
-                        />
-                      ) : (
-                        <p className="muted-copy" style={{ margin: 'auto' }}>No rendered scan available yet.</p>
-                      )}
-                    </div>
-                  </section>
+                  <div className="scan-frame">
+                    {scanLoading ? (
+                      <p className="muted-copy" style={{ margin: 'auto' }}>Rendering scan…</p>
+                    ) : scanError ? (
+                      <p className="muted-copy" style={{ margin: 'auto' }}>{scanError}</p>
+                    ) : scanUrl ? (
+                      <img
+                        src={scanUrl}
+                        alt={`Document page ${pageNumber} scan`}
+                        className={`scan-image ${scanZoomed ? 'zoomed' : ''}`}
+                      />
+                    ) : (
+                      <p className="muted-copy" style={{ margin: 'auto' }}>No rendered scan available yet.</p>
+                    )}
+                  </div>
+                </section>
 
-                  {/* Column 2: OCR Text & Extracted Fields */}
-                  <section className="inspector-pane" aria-label="OCR text and extracted fields">
-                    <div className="inspector-pane-head">
-                      <h3>OCR text &amp; extracted data</h3>
-                      <span className="table-category" style={{ fontSize: 11 }}>
-                        {pageData ? `${pageData.method}${pageData.ocr_confidence !== null ? ` · ${Math.round(pageData.ocr_confidence * 100)}%` : ''}` : 'Pending'}
-                      </span>
-                    </div>
+                {/* Column 2: OCR Text & Extracted Fields */}
+                <section className="inspector-pane" aria-label="OCR text and extracted fields">
+                  <div className="inspector-pane-head">
+                    <h3>OCR &amp; Extracted Data</h3>
+                    <span className="table-category" style={{ fontSize: 11 }}>
+                      {pageData ? `${pageData.method}${pageData.ocr_confidence !== null ? ` · ${Math.round(pageData.ocr_confidence * 100)}%` : ''}` : 'Pending'}
+                    </span>
+                  </div>
 
+                  {visibleExtractedPairs.length > 0 && (
                     <div className="extracted-kv-grid">
-                      {extractedPairs.map(([label, value]) => (
+                      {visibleExtractedPairs.map(([label, value]) => (
                         <div className="extracted-kv-item" key={label}>
                           <span>{label}</span>
                           <strong>{value}</strong>
                         </div>
                       ))}
                     </div>
+                  )}
 
-                    {doc.review_reasons.length > 0 && (
-                      <div className="detail-box" style={{ marginTop: 0 }}>
-                        <strong>Review flags ({doc.review_reasons.length})</strong>
-                        <ul>{doc.review_reasons.map((r, i) => <li key={i}>{String(r)}</li>)}</ul>
-                      </div>
-                    )}
+                  {doc.review_reasons.length > 0 && (
+                    <div className="detail-box" style={{ marginTop: 0 }}>
+                      <strong>Review flags ({doc.review_reasons.length})</strong>
+                      <ul>{doc.review_reasons.map((r, i) => <li key={i}>{String(r)}</li>)}</ul>
+                    </div>
+                  )}
 
-                    {pageLoading ? (
-                      <p className="muted-copy">Loading OCR text…</p>
-                    ) : pageError ? (
-                      <p className="muted-copy">{pageError}</p>
-                    ) : pageData ? (
-                      <>
-                        <pre className="page-text-box tall">{renderHighlightedPageText(pageData.text, highlightExcerpt)}</pre>
-                        {pageData.entities.length > 0 && (
-                          <div className="detail-box" style={{ marginTop: 0 }}>
-                            <strong>Extracted entities ({pageData.entities.length})</strong>
-                            <ul>
-                              {pageData.entities.map(ent => (
-                                <li key={`${ent.entity_id}-${ent.label}`}>{ent.type}: {ent.label} ({Math.round(ent.confidence * 100)}%)</li>
-                              ))}
-                            </ul>
+                  {pageLoading ? (
+                    <p className="muted-copy">Loading OCR text…</p>
+                  ) : pageError ? (
+                    <p className="muted-copy">{pageError}</p>
+                  ) : pageData ? (
+                    <>
+                      <pre className="page-text-box tall">{renderHighlightedPageText(pageData.text, highlightExcerpt)}</pre>
+                      {pageData.entities.length > 0 && (
+                        <div className="entity-chip-section">
+                          <span className="entity-chip-heading">Entities ({pageData.entities.length})</span>
+                          <div className="entity-chip-list">
+                            {pageData.entities.map(ent => (
+                              <span className="entity-chip" key={`${ent.entity_id}-${ent.label}`}>
+                                <small>{ent.type}</small> {ent.label}
+                              </span>
+                            ))}
                           </div>
-                        )}
-                      </>
-                    ) : null}
-                  </section>
+                        </div>
+                      )}
+                    </>
+                  ) : null}
+                </section>
 
-                  {/* Column 3: Editable Fields & Review (or Read-only Summary) */}
-                  <section className="inspector-pane" aria-label="Editable fields and review">
-                    {canEdit ? (
-                      <div className="drawer-forms">
-                        <div className="drawer-form-card">
-                          <h4><PencilLine size={15}/> Editable Metadata</h4>
-                          <label>Title
-                            <input value={metaTitle} onChange={e => setMetaTitle(e.target.value)}/>
-                          </label>
+                {/* Column 3: Editable Fields & Review (or Read-only Summary) */}
+                <section className="inspector-pane" aria-label="Editable fields and review">
+                  {canEdit ? (
+                    <div className="drawer-forms">
+                      <div className="drawer-form-section">
+                        <h4><PencilLine size={14}/> Metadata</h4>
+                        <label>Title
+                          <input value={metaTitle} onChange={e => setMetaTitle(e.target.value)}/>
+                        </label>
+                        <div className="drawer-form-row">
                           <label>Category
                             <select value={metaCategory} onChange={e => setMetaCategory(e.target.value)}>
-                              {CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
+                              {CATEGORIES.map(c => <option key={c} value={c}>{formatLabel(c)}</option>)}
                             </select>
                           </label>
                           <label>Student roll
-                            <input value={metaRoll} onChange={e => setMetaRoll(e.target.value)} placeholder="e.g. SYN-BT-001 or 22BTCS088"/>
+                            <input value={metaRoll} onChange={e => setMetaRoll(e.target.value)} placeholder="e.g. 22BTCS088"/>
                           </label>
-                          <label>Document date
-                            <input type="date" value={metaDate} onChange={e => setMetaDate(e.target.value)}/>
+                        </div>
+                        <div className="drawer-form-row">
+                          <label>Date
+                            <input type="date" value={metaDate} onChange={e => setMetaDate(e.target.value)} />
                           </label>
                           <label>Amount
-                            <input value={metaAmount} onChange={e => setMetaAmount(e.target.value)} placeholder="e.g. 175000.00"/>
+                            <input value={metaAmount} onChange={e => setMetaAmount(e.target.value)} placeholder="e.g. 175000.00" />
                           </label>
-                          <label>Reference number
-                            <input value={metaRef} onChange={e => setMetaRef(e.target.value)} placeholder="e.g. GRT-001"/>
-                          </label>
-                          <label>Change reason
-                            <input value={metaReason} onChange={e => setMetaReason(e.target.value)} placeholder="Reason for audit log"/>
-                          </label>
-                          <button className="secondary-button compact-btn" disabled={busy} onClick={() => void handleSaveMetadata()}>Save metadata</button>
                         </div>
+                        <label>Reference #
+                          <input value={metaRef} onChange={e => setMetaRef(e.target.value)} placeholder="e.g. GRT-001"/>
+                        </label>
+                        <div className="drawer-action-row">
+                          <input value={metaReason} onChange={e => setMetaReason(e.target.value)} placeholder="Reason for change" aria-label="Change reason"/>
+                          <button type="button" className="secondary-button compact-btn" disabled={busy} onClick={() => void handleSaveMetadata()}>Save</button>
+                        </div>
+                      </div>
 
-                        <div className="drawer-form-card">
-                          <h4><ShieldCheck size={15}/> Review &amp; Approval</h4>
+                      <div className="drawer-form-section">
+                        <h4><ShieldCheck size={14}/> Review &amp; Approval</h4>
+                        <div className="drawer-form-row">
                           <label>Status
                             <select value={revStatus} onChange={e => setRevStatus(e.target.value as 'READY' | 'NEEDS_REVIEW')}>
-                              <option value="READY">READY</option>
-                              <option value="NEEDS_REVIEW">NEEDS_REVIEW</option>
-                            </select>
-                          </label>
-                          <label>Category
-                            <select value={revCategory} onChange={e => setRevCategory(e.target.value)}>
-                              {CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
+                              <option value="READY">Classified</option>
+                              <option value="NEEDS_REVIEW">Needs review</option>
                             </select>
                           </label>
                           <label>Sensitivity
                             <select value={revSensitivity} onChange={e => setRevSensitivity(e.target.value)}>
-                              {SENSITIVITIES.map(s => <option key={s} value={s}>{s}</option>)}
+                              {SENSITIVITIES.map(s => <option key={s} value={s}>{formatLabel(s)}</option>)}
+                            </select>
+                          </label>
+                        </div>
+                        <div className="drawer-form-row">
+                          <label>Category
+                            <select value={revCategory} onChange={e => setRevCategory(e.target.value)}>
+                              {CATEGORIES.map(c => <option key={c} value={c}>{formatLabel(c)}</option>)}
                             </select>
                           </label>
                           <label>Student roll
-                            <input value={revRoll} onChange={e => setRevRoll(e.target.value)} placeholder="e.g. SYN-BT-001"/>
+                            <input value={revRoll} onChange={e => setRevRoll(e.target.value)} placeholder="e.g. 22BTCS088"/>
                           </label>
-                          {isAdmin && (
-                            <label className="checkbox-inline">
-                              <input type="checkbox" checked={revClearFlags} onChange={e => setRevClearFlags(e.target.checked)}/>
-                              <span>Clear sensitivity flags</span>
-                            </label>
-                          )}
-                          {canApproveStudent && (
-                            <label className="checkbox-inline">
-                              <input type="checkbox" checked={revStudentVisible} onChange={e => setRevStudentVisible(e.target.checked)}/>
-                              <span>Approve for student visibility</span>
-                            </label>
-                          )}
-                          <label>Review reason
-                            <input value={revReason} onChange={e => setRevReason(e.target.value)} placeholder="Reason for audit log"/>
-                          </label>
-                          <button className="primary-button compact-btn" disabled={busy} onClick={() => void handleReview()}>Submit review</button>
                         </div>
-
-                        <div className="drawer-form-card danger-zone">
-                          <h4>Lifecycle</h4>
-                          <button className="secondary-button compact-btn" disabled={busy} onClick={() => void handleArchiveToggle()}>
-                            {doc.archived_at ? <><ArchiveRestore size={14}/> Restore document</> : <><Archive size={14}/> Archive document</>}
-                          </button>
-                          {isAdmin && (
-                            <>
+                        {(isAdmin || canApproveStudent) && (
+                          <div className="drawer-checkbox-row">
+                            {isAdmin && (
                               <label className="checkbox-inline">
-                                <input type="checkbox" checked={deleteConfirm} onChange={e => setDeleteConfirm(e.target.checked)}/>
-                                <span>Confirm permanent deletion (audit preserved)</span>
+                                <input type="checkbox" checked={revClearFlags} onChange={e => setRevClearFlags(e.target.checked)}/>
+                                <span>Clear flags</span>
                               </label>
-                              <label>Permanent deletion reason
-                                <input value={deleteReason} onChange={e => setDeleteReason(e.target.value)} placeholder="Required to permanently delete"/>
+                            )}
+                            {canApproveStudent && (
+                              <label className="checkbox-inline">
+                                <input type="checkbox" checked={revStudentVisible} onChange={e => setRevStudentVisible(e.target.checked)}/>
+                                <span>Student visible</span>
                               </label>
-                              <button className="danger-button compact-btn" disabled={busy} onClick={() => void handlePermanentDelete()}>
-                                <Trash2 size={14}/> Permanently delete
-                              </button>
-                            </>
-                          )}
+                            )}
+                          </div>
+                        )}
+                        <div className="drawer-action-row">
+                          <input value={revReason} onChange={e => setRevReason(e.target.value)} placeholder="Review reason" aria-label="Review reason"/>
+                          <button type="button" className="primary-button compact-btn" disabled={busy} onClick={() => void handleReview()}>Submit</button>
                         </div>
                       </div>
-                    ) : (
-                      <div className="detail-section" style={{ paddingTop: 0 }}>
-                        <h3>Classification &amp; Metadata</h3>
-                        {[
-                          ['Category', doc.category],
-                          ['Group', doc.group],
-                          ['Sensitivity', doc.sensitivity],
-                          ['Status', doc.status],
-                          ['Document date', doc.document_date || '—'],
-                          ['Student roll', doc.student_roll || '—'],
-                          ['Reference #', doc.reference_number || '—'],
-                          ['Amount', doc.amount || '—'],
-                          ['Student visible', doc.student_visible ? 'Approved' : 'Hidden'],
-                          ['Confidence', doc.classification_score !== null ? `${Math.round(doc.classification_score * 100)}%` : '—'],
-                        ].map(([label, value]) => (
-                          <div className="detail-row" key={label}><span>{label}</span><strong>{value}</strong></div>
-                        ))}
-                        <div className="detail-message">
-                          <LockKeyhole size={18}/>
-                          <span>Access is restricted based on your account permissions.</span>
-                        </div>
-                      </div>
-                    )}
-                  </section>
-                </div>
-              )}
 
-              {tab === 'versions' && (
-                <div className="detail-section">
-                  {canEdit && (
-                    <div className="revision-upload-bar">
-                      <input
-                        ref={versionFileRef}
-                        type="file"
-                        className="visually-hidden"
-                        accept=".pdf,.png,.jpg,.jpeg,.tif,.tiff,.webp"
-                        onChange={e => { const f = e.target.files?.[0]; if (f) void handleUploadRevision(f); e.target.value = '' }}
-                      />
-                      <button className="primary-button compact-btn" disabled={busy || Boolean(pendingJob)} onClick={() => versionFileRef.current?.click()}>
-                        <Upload size={14}/> Upload new revision (v{versions.length + 1})
-                      </button>
+                      <div className="drawer-form-section danger-zone">
+                        <div className="drawer-lifecycle-head">
+                          <h4>Lifecycle</h4>
+                          <button type="button" className="secondary-button compact-btn" disabled={busy} onClick={() => void handleArchiveToggle()}>
+                            {doc.archived_at ? <><ArchiveRestore size={14}/> Restore</> : <><Archive size={14}/> Archive</>}
+                          </button>
+                        </div>
+                        {isAdmin && (
+                          <>
+                            <label className="checkbox-inline">
+                              <input type="checkbox" checked={deleteConfirm} onChange={e => setDeleteConfirm(e.target.checked)}/>
+                              <span>Confirm permanent deletion (audit kept)</span>
+                            </label>
+                            <div className="drawer-action-row">
+                              <input value={deleteReason} onChange={e => setDeleteReason(e.target.value)} placeholder="Deletion reason" aria-label="Permanent deletion reason"/>
+                              <button type="button" className="danger-button compact-btn" disabled={busy} onClick={() => void handlePermanentDelete()}>
+                                <Trash2 size={14}/> Delete
+                              </button>
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="detail-section" style={{ paddingTop: 0 }}>
+                      <h3>Details</h3>
+                      {[
+                        ['Category', formatLabel(doc.category)],
+                        ['Group', formatLabel(doc.group)],
+                        ['Sensitivity', formatLabel(doc.sensitivity)],
+                        ['Status', doc.status === 'READY' ? 'Classified' : formatLabel(doc.status)],
+                        ['Document date', doc.document_date || '—'],
+                        ['Student roll', doc.student_roll || '—'],
+                        ['Reference #', doc.reference_number || '—'],
+                        ['Amount', doc.amount || '—'],
+                        ['Student visible', doc.student_visible ? 'Approved' : 'Hidden'],
+                        ['Confidence', doc.classification_score !== null ? `${Math.round(doc.classification_score * 100)}%` : '—'],
+                      ].map(([label, value]) => (
+                        <div className="detail-row" key={label}><span>{label}</span><strong>{value}</strong></div>
+                      ))}
+                      <div className="detail-message">
+                        <LockKeyhole size={18}/>
+                        <span>Access is restricted based on your account permissions.</span>
+                      </div>
                     </div>
                   )}
-                  {versions.length ? versions.map(v => {
-                    const isActive = v.id === doc.active_version_id
-                    const isPending = v.id === doc.pending_version_id
-                    const isPreviewing = (previewVersionId || doc.active_version_id) === v.id
-                    return (
-                      <div className="version-card" key={v.id}>
-                        <div>
-                          <strong>v{v.version_number} · {v.original_filename}</strong>
-                          <small>
-                            {Math.max(1, Math.round(v.size_bytes / 1024))} KB · {v.job_status || 'READY'}
-                            {isActive ? ' · ACTIVE' : isPending ? ' · PENDING' : ' · HISTORICAL'}
-                            {isPreviewing ? ' · VIEWING' : ''}
-                          </small>
-                        </div>
-                        <div className="version-actions">
-                          <button
-                            className="secondary-button compact-btn"
-                            title="Inspect this revision side-by-side"
-                            onClick={() => {
-                              setPreviewVersionId(v.id === doc.active_version_id ? undefined : v.id)
-                              setPageNumber(1)
-                              setTab('overview')
-                            }}
-                          >
-                            <Eye size={13}/> Inspect
-                          </button>
-                          {v.job_id && v.job_status === 'FAILED' && canEdit && (
-                            <button
-                              className="secondary-button compact-btn"
-                              disabled={busy}
-                              onClick={() => void handleRetryVersionJob(v.job_id!, v.version_number)}
-                            >
-                              <RotateCcw size={13}/> Retry
-                            </button>
-                          )}
-                          <button className="icon-button" title="Download revision" onClick={() => void openOrDownloadFile(true, v.id)}><Download size={15}/></button>
-                          {isAdmin && !isActive && !isPending && (
-                            <button className="icon-button" title="Delete historical revision" disabled={busy} onClick={() => void handleDeleteVersion(v.id)}><Trash2 size={15}/></button>
-                          )}
-                        </div>
-                      </div>
-                    )
-                  }) : <p className="muted-copy"><History size={15}/> No revisions found.</p>}
-                </div>
-              )}
+                </section>
+              </div>
+            )}
 
-              {tab === 'related' && (
-                <div className="detail-section">
-                  {related.length ? related.map(rel => (
-                    <button key={rel.document_id} className="related-doc-card" onClick={() => onSelectDocId(rel.document_id)}>
-                      <Link2 size={16}/>
-                      <span>
-                        <strong>{rel.title}</strong>
-                        <small>{rel.category} · {rel.shared_entities.map(e => e.label).slice(0, 3).join(', ')}</small>
-                      </span>
-                      <ChevronRight size={15}/>
+            {tab === 'versions' && (
+              <div className="detail-section">
+                {canEdit && (
+                  <div className="revision-upload-bar">
+                    <input
+                      ref={versionFileRef}
+                      type="file"
+                      className="visually-hidden"
+                      accept=".pdf,.png,.jpg,.jpeg,.tif,.tiff,.webp"
+                      onChange={e => { const f = e.target.files?.[0]; if (f) void handleUploadRevision(f); e.target.value = '' }}
+                    />
+                    <button type="button" className="primary-button compact-btn" disabled={busy || Boolean(pendingJob)} onClick={() => versionFileRef.current?.click()}>
+                      <Upload size={14}/> Upload new revision (v{versions.length + 1})
                     </button>
-                  )) : <p className="muted-copy">No related documents sharing entities yet.</p>}
-                </div>
-              )}
-
-              {tab === 'audit' && canViewAudit && (
-                <div className="detail-section">
-                  {docAudit.length ? docAudit.map(entry => {
-                    const details = entry.details || {}
-                    const changes = (details.changes && typeof details.changes === 'object' && !Array.isArray(details.changes))
-                      ? Object.entries(details.changes as Record<string, { old?: unknown; new?: unknown }>)
-                      : []
-                    return (
-                      <div className="version-card" key={entry.id} style={{ alignItems: 'flex-start' }}>
-                        <div style={{ flex: 1 }}>
-                          <strong>{entry.action} · {entry.actor_label}</strong>
-                          <small>
-                            {new Date(entry.created_at).toLocaleString()}
-                            {typeof details.reason === 'string' ? ` · reason: ${details.reason}` : ''}
-                            {details.version_number !== undefined ? ` · v${String(details.version_number)}` : ''}
-                            {typeof details.category === 'string' ? ` · ${details.category}` : ''}
-                          </small>
-                          {changes.length > 0 && (
-                            <div className="audit-diff-list">
-                              {changes.map(([field, diff]) => (
-                                <span className="audit-diff-chip" key={field}>
-                                  <span>{field}:</span>
-                                  <em>{formatDiffVal(diff?.old)}</em>
-                                  <span>→</span>
-                                  <strong>{formatDiffVal(diff?.new)}</strong>
-                                </span>
-                              ))}
-                            </div>
-                          )}
-                        </div>
+                  </div>
+                )}
+                {versions.length ? versions.map(v => {
+                  const isActive = v.id === doc.active_version_id
+                  const isPending = v.id === doc.pending_version_id
+                  const isPreviewing = (previewVersionId || doc.active_version_id) === v.id
+                  return (
+                    <div className="version-card" key={v.id}>
+                      <div>
+                        <strong>v{v.version_number} · {v.original_filename}</strong>
+                        <small>
+                          {Math.max(1, Math.round(v.size_bytes / 1024))} KB · {v.job_status || 'READY'}
+                          {isActive ? ' · ACTIVE' : isPending ? ' · PENDING' : ' · HISTORICAL'}
+                          {isPreviewing ? ' · VIEWING' : ''}
+                        </small>
                       </div>
-                    )
-                  }) : <p className="muted-copy"><Activity size={15}/> No audit events recorded yet.</p>}
-                </div>
-              )}
-            </div>
-          </>
-        )}
-      </aside>
-    </div>
+                      <div className="version-actions">
+                        <button
+                          type="button"
+                          className="secondary-button compact-btn"
+                          title="Inspect this revision side-by-side"
+                          onClick={() => {
+                            setPreviewVersionId(v.id === doc.active_version_id ? undefined : v.id)
+                            setPageNumber(1)
+                            setTab('overview')
+                          }}
+                        >
+                          <Eye size={13}/> Inspect
+                        </button>
+                        {v.job_id && v.job_status === 'FAILED' && canEdit && (
+                          <button
+                            type="button"
+                            className="secondary-button compact-btn"
+                            disabled={busy}
+                            onClick={() => void handleRetryVersionJob(v.job_id!, v.version_number)}
+                          >
+                            <RotateCcw size={13}/> Retry
+                          </button>
+                        )}
+                        <button type="button" className="icon-button" title="Download revision" onClick={() => void openOrDownloadFile(true, v.id)}><Download size={15}/></button>
+                        {isAdmin && !isActive && !isPending && (
+                          <button type="button" className="icon-button" title="Delete historical revision" disabled={busy} onClick={() => void handleDeleteVersion(v.id)}><Trash2 size={15}/></button>
+                        )}
+                      </div>
+                    </div>
+                  )
+                }) : <p className="muted-copy"><History size={15}/> No revisions found.</p>}
+              </div>
+            )}
+
+            {tab === 'related' && (
+              <div className="detail-section">
+                {related.length ? related.map(rel => (
+                  <button type="button" key={rel.document_id} className="related-doc-card" onClick={() => onSelectDocId(rel.document_id)}>
+                    <Link2 size={16}/>
+                    <span>
+                      <strong>{rel.title}</strong>
+                      <small>{formatLabel(rel.category)} · {rel.shared_entities.map(e => e.label).slice(0, 3).join(', ')}</small>
+                    </span>
+                    <ChevronRight size={15}/>
+                  </button>
+                )) : <p className="muted-copy">No related documents sharing entities yet.</p>}
+              </div>
+            )}
+
+            {tab === 'audit' && canViewAudit && (
+              <div className="detail-section">
+                {docAudit.length ? docAudit.map(entry => {
+                  const details = entry.details || {}
+                  const changes = (details.changes && typeof details.changes === 'object' && !Array.isArray(details.changes))
+                    ? Object.entries(details.changes as Record<string, { old?: unknown; new?: unknown }>)
+                    : []
+                  return (
+                    <div className="version-card" key={entry.id} style={{ alignItems: 'flex-start' }}>
+                      <div style={{ flex: 1 }}>
+                        <strong>{entry.action} · {entry.actor_label}</strong>
+                        <small>
+                          {new Date(entry.created_at).toLocaleString()}
+                          {typeof details.reason === 'string' ? ` · reason: ${details.reason}` : ''}
+                          {details.version_number !== undefined ? ` · v${String(details.version_number)}` : ''}
+                          {typeof details.category === 'string' ? ` · ${details.category}` : ''}
+                        </small>
+                        {changes.length > 0 && (
+                          <div className="audit-diff-list">
+                            {changes.map(([field, diff]) => (
+                              <span className="audit-diff-chip" key={field}>
+                                <span>{field}:</span>
+                                <em>{formatDiffVal(diff?.old)}</em>
+                                <span>→</span>
+                                <strong>{formatDiffVal(diff?.new)}</strong>
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )
+                }) : <p className="muted-copy"><Activity size={15}/> No audit events recorded yet.</p>}
+              </div>
+            )}
+          </div>
+        </>
+      )}
+    </dialog>
   )
 }

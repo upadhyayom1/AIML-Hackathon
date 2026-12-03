@@ -633,23 +633,23 @@ export default function DocumentsView({
           </div>
         )}
 
-        <div className="table-scroll">
+        <div className="table-scroll" tabIndex={0} role="region" aria-label="Documents table">
           <table className="doc-table">
             <thead>
               <tr>
-                {onToggleAssistantDoc && <th aria-label="Select for AI" style={{ width: 34 }} />}
+                {onToggleAssistantDoc && <th className="table-check-col" aria-label="Select for AI" />}
                 <th>DOCUMENT</th>
                 <th>CATEGORY</th>
                 <th>DATE ADDED</th>
                 <th>STATUS</th>
-                <th aria-label="Open" />
+                <th className="table-actions-col" aria-label="Open" />
               </tr>
             </thead>
             <tbody>
               {rows.map(item => (
                 <tr key={item.id} onClick={() => onSelectDocId(item.id)} tabIndex={0} onKeyDown={e => { if (e.key === 'Enter') onSelectDocId(item.id) }}>
                   {onToggleAssistantDoc && (
-                    <td onClick={e => e.stopPropagation()}>
+                    <td className="table-check-cell" onClick={e => e.stopPropagation()}>
                       <input
                         type="checkbox"
                         aria-label={`Select ${item.name} for AI assistant`}
@@ -659,43 +659,48 @@ export default function DocumentsView({
                     </td>
                   )}
                   <td>
-                    <span className="table-file-icon">{item.type === 'PNG' || item.type === 'TIFF' ? <FileImage size={19} /> : <FileText size={19} />}</span>
-                    <span className="table-filename">
-                      <strong>
-                        {item.name}
-                        {item.archived ? ' (Archived)' : ''}
-                        {item.matchedPage ? <span className="page-hit-badge">Page {item.matchedPage}</span> : null}
-                      </strong>
-                      <small>{item.type} · {item.owner}</small>
-                      {item.snippet && (
-                        <div className="search-snippet">{renderHighlightedSnippet(item.snippet)}</div>
-                      )}
-                    </span>
+                    <div className="table-doc-cell">
+                      <span className="table-file-icon">{item.type === 'PNG' || item.type === 'TIFF' ? <FileImage size={19} /> : <FileText size={19} />}</span>
+                      <div className="table-filename">
+                        <div className="table-title-row">
+                          <strong title={item.name}>
+                            {item.name}
+                            {item.archived ? ' (Archived)' : ''}
+                          </strong>
+                          {item.matchedPage ? <span className="page-hit-badge">Page {item.matchedPage}</span> : null}
+                        </div>
+                        <small>{item.type} · {item.owner}</small>
+                        {item.snippet && (
+                          <div className="search-snippet">{renderHighlightedSnippet(item.snippet)}</div>
+                        )}
+                      </div>
+                    </div>
                   </td>
                   <td><span className="table-category">{item.category}</span></td>
                   <td className="table-date">{item.date}</td>
                   <td><span className={`table-status ${item.status === 'Classified' ? 'classified' : 'review'}`}><span/>{item.status}</span></td>
-                  <td onClick={e => e.stopPropagation()} style={{ whiteSpace: 'nowrap' }}>
-                    {isAdmin && (
+                  <td className="table-actions-cell" onClick={e => e.stopPropagation()}>
+                    <div className="table-actions">
+                      {isAdmin && (
+                        <button
+                          type="button"
+                          className="icon-button danger-icon-btn"
+                          aria-label={`Delete ${item.name}`}
+                          title="Permanently delete PDF (Admin only)"
+                          onClick={() => { setDeleteTarget(item); setDeleteReason('') }}
+                        >
+                          <Trash2 size={16} />
+                        </button>
+                      )}
                       <button
                         type="button"
                         className="icon-button"
-                        aria-label={`Delete ${item.name}`}
-                        title="Permanently delete PDF (Admin only)"
-                        onClick={() => { setDeleteTarget(item); setDeleteReason('') }}
-                        style={{ marginRight: 4, color: '#b91c1c' }}
+                        aria-label={`Open ${item.name}`}
+                        onClick={() => onSelectDocId(item.id)}
                       >
-                        <Trash2 size={16} />
+                        <MoreHorizontal size={19}/>
                       </button>
-                    )}
-                    <button
-                      type="button"
-                      className="icon-button"
-                      aria-label={`Open ${item.name}`}
-                      onClick={() => onSelectDocId(item.id)}
-                    >
-                      <MoreHorizontal size={19}/>
-                    </button>
+                    </div>
                   </td>
                 </tr>
               ))}
