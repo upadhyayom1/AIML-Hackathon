@@ -136,6 +136,10 @@ class Settings(BaseSettings):
     seed_viewer_password: str = "ViewerDemo!2025"
     seed_student_password: str = "StudentDemo!2025"
 
+    assistant_llm_provider: str = "extractive"
+    assistant_llm_model: str = "gemini-flash-latest"
+    assistant_llm_api_key: str = ""
+
     def cors_origin_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
 
