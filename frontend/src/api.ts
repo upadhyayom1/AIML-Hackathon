@@ -8,6 +8,7 @@ export type AuthUser = {
   display_name: string
   role: UserRole
   roll_number: string | null
+  identity_verified?: boolean
   active: boolean
   created_at: string
 }
