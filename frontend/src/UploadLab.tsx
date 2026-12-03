@@ -5,14 +5,16 @@ type Stage = 'staged' | 'intake' | 'awaiting' | 'uploading' | 'submitted' | 'fai
 type Staged = { id: string; file: File; stage: Stage; error?: string }
 
 const formatBytes = (bytes: number) => bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / (1024 * 1024)).toFixed(1)} MB`
-const apiBase = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '')
+const defaultApiBase = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/$/, '')
 
 type UploadLabProps = {
+  apiBase?: string
+  token?: string
   onNotice?: (message: string) => void
   onBrowseArchive?: () => void
 }
 
-export default function UploadLab({ onNotice, onBrowseArchive }: UploadLabProps) {
+export default function UploadLab({ apiBase = defaultApiBase, token = '', onNotice, onBrowseArchive }: UploadLabProps) {
   const [staged, setStaged] = useState<Staged[]>([])
   const [dragging, setDragging] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -38,30 +40,49 @@ export default function UploadLab({ onNotice, onBrowseArchive }: UploadLabProps)
     setStaged(current => current.map(item => batch.some(b => b.id === item.id) ? { ...item, stage: 'intake' } : item))
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
     if (!reduced) await new Promise(resolve => window.setTimeout(resolve, 820))
-    if (!apiBase) {
+    if (!apiBase || !token) {
       setStaged(current => current.map(item => batch.some(b => b.id === item.id) ? { ...item, stage: 'awaiting' } : item))
-      onNotice?.('Files are staged locally. Connect an API to submit them for OCR and classification.')
+      onNotice?.('Files are staged locally. Sign in with a staff, faculty, or admin session to submit them.')
       setBusy(false)
       return
     }
     try {
-      const create = await fetch(`${apiBase}/batches`, { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ files: batch.map(item => ({ clientFileId: item.id, filename: item.file.name })) }) })
-      if (!create.ok) throw new Error(`Batch request failed (${create.status})`)
-      const { id: batchId } = await create.json()
-      if (!batchId) throw new Error('Batch response has no ID')
-      for (const item of batch) {
-        setStaged(current => current.map(x => x.id === item.id ? { ...x, stage: 'uploading' } : x))
-        const body = new FormData(); body.append('file', item.file); body.append('clientFileId', item.id)
-        try {
-          const result = await fetch(`${apiBase}/batches/${encodeURIComponent(batchId)}/files`, { method: 'POST', credentials: 'include', headers: { 'Idempotency-Key': item.id }, body })
-          if (!result.ok) throw new Error(`Upload failed (${result.status})`)
-          setStaged(current => current.map(x => x.id === item.id ? { ...x, stage: 'submitted' } : x))
-        } catch (error) { setStaged(current => current.map(x => x.id === item.id ? { ...x, stage: 'failed', error: String(error) } : x)) }
+      setStaged(current => current.map(x => batch.some(b => b.id === x.id) ? { ...x, stage: 'uploading' } : x))
+      const body = new FormData()
+      for (const item of batch) body.append('files', item.file)
+      const response = await fetch(`${apiBase}/documents/upload`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+        body,
+      })
+      const payload = await response.json().catch(() => ({}))
+      if (!response.ok && !Array.isArray(payload?.items)) {
+        throw new Error(typeof payload?.detail === 'string' ? payload.detail : `Upload failed (${response.status})`)
       }
-      onNotice?.('Files submitted. Classification results require the connected backend.')
+      const resultItems: Array<{ filename?: string; status?: string; error_message?: string }> = Array.isArray(payload?.items) ? payload.items : []
+      let submittedCount = 0
+      let failedCount = 0
+      setStaged(current => current.map(item => {
+        const batchIdx = batch.findIndex(b => b.id === item.id)
+        if (batchIdx === -1) return item
+        const entry = resultItems[batchIdx]
+        if (entry?.status === 'QUEUED') {
+          submittedCount++
+          return { ...item, stage: 'submitted', error: undefined }
+        }
+        failedCount++
+        return { ...item, stage: 'failed', error: entry?.error_message || payload?.detail || 'Upload failed' }
+      }))
+      if (submittedCount && !failedCount) {
+        onNotice?.(`${submittedCount} file${submittedCount === 1 ? '' : 's'} queued for OCR and classification.`)
+      } else if (submittedCount && failedCount) {
+        onNotice?.(`${submittedCount} queued, ${failedCount} rejected. Check failed items to retry.`)
+      } else {
+        onNotice?.(typeof payload?.detail === 'string' ? payload.detail : 'Upload rejected by server.')
+      }
     } catch (error) {
-      setStaged(current => current.map(x => batch.some(b => b.id === x.id) ? { ...x, stage: 'failed', error: String(error) } : x))
-      onNotice?.('Could not start the batch. Check the API connection and retry.')
+      setStaged(current => current.map(x => batch.some(b => b.id === x.id) ? { ...x, stage: 'failed', error: error instanceof Error ? error.message : String(error) } : x))
+      onNotice?.(error instanceof Error ? error.message : 'Could not upload the batch. Check the API connection and retry.')
     } finally { setBusy(false) }
   }
 
