@@ -1,9 +1,29 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { ArrowRight, ChevronRight, FileText, Focus, Minus, Plus, RefreshCw, Sparkles, UserRound, Workflow } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  ArrowRight,
+  ChevronRight,
+  Crosshair,
+  Eye,
+  EyeOff,
+  FileText,
+  Focus,
+  GitBranch,
+  Maximize2,
+  Minus,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Sparkles,
+  Tag,
+  UserRound,
+  Workflow,
+  X,
+} from 'lucide-react'
 import { api, ApiError, type GraphEdgeOut, type GraphNodeOut } from './api'
 import './knowledge-graph.css'
 
 type Kind = 'document' | 'person' | 'project'
+type LayoutMode = 'force' | 'hierarchical' | 'radial'
 type Point = { x: number; y: number }
 type LayoutNode = GraphNodeOut & { kind: Kind; x: number; y: number }
 
@@ -13,13 +33,15 @@ const NODE_MIN_X = 85
 const NODE_MAX_X = 915
 const NODE_MIN_Y = 85
 const NODE_MAX_Y = 535
+const MIN_ZOOM = 0.35
+const MAX_ZOOM = 2.5
 
 const kindLabel: Record<Kind, string> = { document: 'Artifact', person: 'Person', project: 'Entity' }
 
 function classifyKind(entityType: string): Kind {
   const t = entityType.toUpperCase()
   if (t === 'STUDENT' || t === 'FACULTY' || t === 'PERSON') return 'person'
-  if (t === 'PAPER' || t === 'PATENT' || t === 'GRANT') return 'document'
+  if (t === 'PAPER' || t === 'PATENT' || t === 'GRANT' || t === 'DOCUMENT') return 'document'
   return 'project'
 }
 
@@ -27,12 +49,15 @@ function clamp(value: number, min: number, max: number) {
   return Math.max(min, Math.min(max, value))
 }
 
-function computeTidyLayout(rawNodes: GraphNodeOut[], rawEdges: GraphEdgeOut[]): Record<string, Point> {
+function shortNodeId(id: string): string {
+  const clean = id.replace(/^doc:/, '')
+  return clean.length > 8 ? `#${clean.slice(0, 6)}` : `#${clean}`
+}
+
+function computeForceLayout(rawNodes: GraphNodeOut[], rawEdges: GraphEdgeOut[]): Record<string, Point> {
   const n = rawNodes.length
   if (!n) return {}
-  if (n === 1) {
-    return { [rawNodes[0].id]: { x: 500, y: 310 } }
-  }
+  if (n === 1) return { [rawNodes[0].id]: { x: 500, y: 310 } }
   if (n === 2) {
     return {
       [rawNodes[0].id]: { x: 330, y: 310 },
@@ -54,7 +79,6 @@ function computeTidyLayout(rawNodes: GraphNodeOut[], rawEdges: GraphEdgeOut[]): 
     edgePairs.push([a, b])
   }
 
-  // Group into connected components and order each component via BFS from its highest-degree hub
   const visited = new Uint8Array(n)
   const components: number[][] = []
   for (let i = 0; i < n; i++) {
@@ -78,7 +102,6 @@ function computeTidyLayout(rawNodes: GraphNodeOut[], rawEdges: GraphEdgeOut[]): 
   }
   components.sort((a, b) => b.length - a.length)
 
-  // Deterministic topological seed: place components cleanly so connected nodes start adjacent
   const posX = new Float64Array(n)
   const posY = new Float64Array(n)
   const compCount = components.length
@@ -109,9 +132,8 @@ function computeTidyLayout(rawNodes: GraphNodeOut[], rawEdges: GraphEdgeOut[]): 
     })
   })
 
-  // Force-directed relaxation (spring attraction + repulsion + mild center gravity)
   const area = (NODE_MAX_X - NODE_MIN_X) * (NODE_MAX_Y - NODE_MIN_Y)
-  const idealDist = clamp(Math.sqrt(area / n) * 0.88, 115, 225)
+  const idealDist = clamp(Math.sqrt(area / n) * 0.92, 125, 240)
   const dispX = new Float64Array(n)
   const dispY = new Float64Array(n)
   const iterations = 150
@@ -121,7 +143,6 @@ function computeTidyLayout(rawNodes: GraphNodeOut[], rawEdges: GraphEdgeOut[]): 
     dispY.fill(0)
     const temp = 48 * (1 - iter / iterations) + 1.5
 
-    // Repulsion between every pair of nodes (ellipse-weighted for rectangular cards)
     for (let i = 0; i < n; i++) {
       for (let j = i + 1; j < n; j++) {
         let dx = posX[i] - posX[j]
@@ -130,7 +151,6 @@ function computeTidyLayout(rawNodes: GraphNodeOut[], rawEdges: GraphEdgeOut[]): 
           dx = ((i % 3) - 1) * 1.7 || 1.3
           dy = ((j % 3) - 1) * 1.3 || -1.1
         }
-        // Account for rectangular card aspect (~2:1)
         const dist = Math.hypot(dx * 0.72, dy * 1.15) || 1
         const rep = (idealDist * idealDist) / dist
         const ux = dx / dist
@@ -142,7 +162,6 @@ function computeTidyLayout(rawNodes: GraphNodeOut[], rawEdges: GraphEdgeOut[]): 
       }
     }
 
-    // Spring attraction along edges
     for (const [a, b] of edgePairs) {
       const dx = posX[a] - posX[b]
       const dy = posY[a] - posY[b]
@@ -156,7 +175,6 @@ function computeTidyLayout(rawNodes: GraphNodeOut[], rawEdges: GraphEdgeOut[]): 
       dispY[b] += uy * att
     }
 
-    // Gentle centering gravity so disconnected subgraphs stay balanced
     for (let i = 0; i < n; i++) {
       const gravity = adj[i].length === 0 ? 0.14 : 0.07
       dispX[i] += (500 - posX[i]) * gravity
@@ -169,33 +187,9 @@ function computeTidyLayout(rawNodes: GraphNodeOut[], rawEdges: GraphEdgeOut[]): 
     }
   }
 
-  // Fit bounding box cleanly inside safe canvas margins before anti-overlap pass
-  let minX = Infinity
-  let maxX = -Infinity
-  let minY = Infinity
-  let maxY = -Infinity
-  for (let i = 0; i < n; i++) {
-    if (posX[i] < minX) minX = posX[i]
-    if (posX[i] > maxX) maxX = posX[i]
-    if (posY[i] < minY) minY = posY[i]
-    if (posY[i] > maxY) maxY = posY[i]
-  }
-  const spanX = Math.max(1, maxX - minX)
-  const spanY = Math.max(1, maxY - minY)
-  const targetW = NODE_MAX_X - NODE_MIN_X
-  const targetH = NODE_MAX_Y - NODE_MIN_Y
-  const scaleX = spanX > 80 ? Math.min(1.25, targetW / spanX) : 1
-  const scaleY = spanY > 60 ? Math.min(1.25, targetH / spanY) : 1
-  const midX = (minX + maxX) / 2
-  const midY = (minY + maxY) / 2
-  for (let i = 0; i < n; i++) {
-    posX[i] = clamp(500 + (posX[i] - midX) * scaleX, NODE_MIN_X, NODE_MAX_X)
-    posY[i] = clamp(310 + (posY[i] - midY) * scaleY, NODE_MIN_Y, NODE_MAX_Y)
-  }
-
-  // Rectangular card collision-avoidance pass so nodes never pile on top of each other
-  const minW = n > 24 ? 132 : n > 16 ? 152 : 172
-  const minH = n > 24 ? 66 : n > 16 ? 76 : 86
+  // Rectangular card collision-avoidance pass
+  const minW = n > 24 ? 142 : n > 16 ? 162 : 178
+  const minH = n > 24 ? 72 : n > 16 ? 82 : 90
   for (let pass = 0; pass < 45; pass++) {
     let moved = false
     for (let i = 0; i < n; i++) {
@@ -227,12 +221,114 @@ function computeTidyLayout(rawNodes: GraphNodeOut[], rawEdges: GraphEdgeOut[]): 
 
   const out: Record<string, Point> = {}
   for (let i = 0; i < n; i++) {
-    out[nodeIds[i]] = {
-      x: Math.round(posX[i]),
-      y: Math.round(posY[i]),
-    }
+    out[nodeIds[i]] = { x: Math.round(posX[i]), y: Math.round(posY[i]) }
   }
   return out
+}
+
+function computeHierarchicalLayout(rawNodes: GraphNodeOut[], rawEdges: GraphEdgeOut[]): Record<string, Point> {
+  if (!rawNodes.length) return {}
+  const degree = new Map<string, number>()
+  for (const e of rawEdges) {
+    degree.set(e.source, (degree.get(e.source) ?? 0) + 1)
+    degree.set(e.target, (degree.get(e.target) ?? 0) + 1)
+  }
+
+  const layers: Record<Kind, GraphNodeOut[]> = { person: [], document: [], project: [] }
+  for (const node of rawNodes) {
+    layers[classifyKind(node.type)].push(node)
+  }
+  const activeKinds = (['person', 'document', 'project'] as Kind[]).filter(k => layers[k].length > 0)
+  const out: Record<string, Point> = {}
+
+  activeKinds.forEach((kind, layerIdx) => {
+    const list = layers[kind].sort((a, b) => (degree.get(b.id) ?? 0) - (degree.get(a.id) ?? 0) || a.label.localeCompare(b.label))
+    const cols = Math.max(1, Math.min(list.length, 6))
+    const subRows = Math.ceil(list.length / cols)
+    const bandTop = NODE_MIN_Y + (layerIdx / Math.max(1, activeKinds.length)) * (NODE_MAX_Y - NODE_MIN_Y)
+    const bandH = (NODE_MAX_Y - NODE_MIN_Y) / Math.max(1, activeKinds.length)
+
+    list.forEach((node, idx) => {
+      const col = idx % cols
+      const row = Math.floor(idx / cols)
+      const countInRow = row === subRows - 1 ? list.length - row * cols : cols
+      const xSpan = NODE_MAX_X - NODE_MIN_X
+      const x = countInRow === 1 ? 500 : NODE_MIN_X + (col + 0.5) * (xSpan / countInRow)
+      const y = bandTop + ((row + 0.5) / Math.max(1, subRows)) * Math.max(85, bandH * 0.9)
+      out[node.id] = { x: Math.round(x), y: Math.round(clamp(y, NODE_MIN_Y, NODE_MAX_Y)) }
+    })
+  })
+  return out
+}
+
+function computeRadialLayout(rawNodes: GraphNodeOut[], rawEdges: GraphEdgeOut[], centerId?: string | null): Record<string, Point> {
+  if (!rawNodes.length) return {}
+  if (rawNodes.length === 1) return { [rawNodes[0].id]: { x: 500, y: 310 } }
+
+  const adj = new Map<string, string[]>()
+  for (const n of rawNodes) adj.set(n.id, [])
+  for (const e of rawEdges) {
+    if (adj.has(e.source) && adj.has(e.target)) {
+      adj.get(e.source)!.push(e.target)
+      adj.get(e.target)!.push(e.source)
+    }
+  }
+
+  let root = centerId && adj.has(centerId) ? centerId : rawNodes[0].id
+  if (!centerId || !adj.has(centerId)) {
+    root = [...rawNodes].sort((a, b) => (adj.get(b.id)?.length ?? 0) - (adj.get(a.id)?.length ?? 0))[0].id
+  }
+
+  const dist = new Map<string, number>([[root, 0]])
+  const queue = [root]
+  while (queue.length) {
+    const cur = queue.shift()!
+    const d = dist.get(cur)!
+    for (const nxt of adj.get(cur) ?? []) {
+      if (!dist.has(nxt)) {
+        dist.set(nxt, d + 1)
+        queue.push(nxt)
+      }
+    }
+  }
+
+  const maxReached = Math.max(1, ...Array.from(dist.values()))
+  const rings = new Map<number, GraphNodeOut[]>()
+  for (const node of rawNodes) {
+    const r = dist.get(node.id) ?? maxReached + 1
+    if (!rings.has(r)) rings.set(r, [])
+    rings.get(r)!.push(node)
+  }
+
+  const out: Record<string, Point> = {}
+  const maxRing = Math.max(1, ...Array.from(rings.keys()))
+  for (const [rIdx, group] of rings.entries()) {
+    if (rIdx === 0 && group.length === 1) {
+      out[group[0].id] = { x: 500, y: 310 }
+      continue
+    }
+    const rx = (rIdx / maxRing) * 390
+    const ry = (rIdx / maxRing) * 225
+    group.forEach((node, idx) => {
+      const angle = (idx / group.length) * Math.PI * 2 - Math.PI / 2
+      out[node.id] = {
+        x: Math.round(clamp(500 + Math.cos(angle) * rx, NODE_MIN_X, NODE_MAX_X)),
+        y: Math.round(clamp(310 + Math.sin(angle) * ry, NODE_MIN_Y, NODE_MAX_Y)),
+      }
+    })
+  }
+  return out
+}
+
+function computeLayout(
+  mode: LayoutMode,
+  rawNodes: GraphNodeOut[],
+  rawEdges: GraphEdgeOut[],
+  centerId?: string | null,
+): Record<string, Point> {
+  if (mode === 'hierarchical') return computeHierarchicalLayout(rawNodes, rawEdges)
+  if (mode === 'radial') return computeRadialLayout(rawNodes, rawEdges, centerId)
+  return computeForceLayout(rawNodes, rawEdges)
 }
 
 function edgeCurve(a: LayoutNode, b: LayoutNode, indexInPair: number, totalInPair: number) {
@@ -256,7 +352,6 @@ function edgeCurve(a: LayoutNode, b: LayoutNode, indexInPair: number, totalInPai
   }
 
   const d = `M ${a.x} ${a.y} C ${c1x} ${c1y}, ${c2x} ${c2y}, ${b.x} ${b.y}`
-  // Exact cubic Bezier point at t = 0.5
   const midX = 0.125 * a.x + 0.375 * c1x + 0.375 * c2x + 0.125 * b.x
   const midY = 0.125 * a.y + 0.375 * c1y + 0.375 * c2y + 0.125 * b.y
   return { d, midX, midY }
@@ -286,42 +381,89 @@ export default function KnowledgeGraph({
   const [positions, setPositions] = useState<Record<string, Point>>({})
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+
+  // Separate Hover (temporary) vs Selection (persistent)
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null)
   const [hoveredId, setHoveredId] = useState<string | null>(null)
   const [hoveredEdgeId, setHoveredEdgeId] = useState<string | null>(null)
-  const [draggingId, setDraggingId] = useState<string | null>(null)
-  const [isTidying, setIsTidying] = useState(false)
-  const [zoom, setZoom] = useState(1)
-  const [reloadTick, setReloadTick] = useState(0)
-  const [scrollTick, setScrollTick] = useState(0)
-  const [cardPos, setCardPos] = useState<{ left: number; top: number; maxHeight: number; ready: boolean }>({
-    left: 16,
-    top: 76,
-    maxHeight: 360,
-    ready: false,
-  })
 
-  const canvasRef = useRef<HTMLElement | null>(null)
-  const worldRef = useRef<HTMLDivElement | null>(null)
-  const cardRef = useRef<HTMLDivElement | null>(null)
-  const nodeRefs = useRef<Map<string, HTMLDivElement>>(new Map())
+  const [draggingId, setDraggingId] = useState<string | null>(null)
+  const [isPanning, setIsPanning] = useState(false)
+  const [isTidying, setIsTidying] = useState(false)
+
+  // Pan & Zoom state
+  const [zoom, setZoom] = useState(1)
+  const [pan, setPan] = useState<Point>({ x: 0, y: 0 })
+
+  // Toolbar controls
+  const [layoutMode, setLayoutMode] = useState<LayoutMode>('force')
+  const [showLabels, setShowLabels] = useState(true)
+  const [showSuggested, setShowSuggested] = useState(true)
+  const [showDisconnected, setShowDisconnected] = useState(true)
+  const [reloadTick, setReloadTick] = useState(0)
+
+  const viewportRef = useRef<HTMLDivElement | null>(null)
   const hoverTimerRef = useRef<number | null>(null)
   const tidyTimerRef = useRef<number | null>(null)
   const didDragRef = useRef(false)
+  const panRef = useRef(pan)
+  const zoomRef = useRef(zoom)
+  panRef.current = pan
+  zoomRef.current = zoom
+
+  const centerGraphInViewport = useCallback((targetZoom = 1, nodePositions?: Record<string, Point>) => {
+    const vp = viewportRef.current
+    if (!vp) return
+    const rect = vp.getBoundingClientRect()
+    if (!rect.width || !rect.height) return
+
+    const pts = nodePositions ? Object.values(nodePositions) : []
+    if (!pts.length) {
+      setZoom(targetZoom)
+      setPan({
+        x: Math.round((rect.width - WORLD_W * targetZoom) / 2),
+        y: Math.round((rect.height - WORLD_H * targetZoom) / 2),
+      })
+      return
+    }
+
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity
+    for (const p of pts) {
+      if (p.x < minX) minX = p.x
+      if (p.x > maxX) maxX = p.x
+      if (p.y < minY) minY = p.y
+      if (p.y > maxY) maxY = p.y
+    }
+    const padX = 110
+    const padY = 85
+    const boxW = Math.max(220, maxX - minX + padX * 2)
+    const boxH = Math.max(180, maxY - minY + padY * 2)
+    const fitZ = clamp(Math.min((rect.width - 48) / boxW, (rect.height - 48) / boxH), MIN_ZOOM, 1.45)
+    const finalZ = targetZoom === -1 ? +fitZ.toFixed(2) : targetZoom
+    const cx = (minX + maxX) / 2
+    const cy = (minY + maxY) / 2
+    setZoom(finalZ)
+    setPan({
+      x: Math.round(rect.width / 2 - cx * finalZ),
+      y: Math.round(rect.height / 2 - cy * finalZ),
+    })
+  }, [])
 
   useEffect(() => {
     let cancelled = false
     setLoading(true)
     setError('')
-    api.getGraph(token, { depth: 2, max_nodes: 100 })
+    api.getGraph(token, { depth: 2, max_nodes: 120 })
       .then(res => {
         if (cancelled) return
         setRawNodes(res.nodes)
         setEdges(res.edges)
-        setPositions(computeTidyLayout(res.nodes, res.edges))
-        setSelectedId(res.nodes[0]?.id ?? null)
+        const initialPos = computeLayout(layoutMode, res.nodes, res.edges)
+        setPositions(initialPos)
         setHoveredId(null)
         setHoveredEdgeId(null)
+        window.requestAnimationFrame(() => centerGraphInViewport(-1, initialPos))
       })
       .catch(err => {
         if (cancelled) return
@@ -346,15 +488,36 @@ export default function KnowledgeGraph({
     if (!focusDocumentId || !edges.length) return
     const matchEdge = edges.find(e => e.evidence.some(ev => ev.document_id === focusDocumentId))
     if (matchEdge) {
+      setSelectedEdgeId(null)
       setSelectedId(matchEdge.source)
     }
   }, [focusDocumentId, edges])
 
+  // Filtered edges & nodes based on toolbar toggles (preserving unified graph)
+  const visibleEdges = useMemo(
+    () => (showSuggested ? edges : edges.filter(e => e.status === 'CONFIRMED')),
+    [edges, showSuggested],
+  )
+
+  const connectedNodeIds = useMemo(() => {
+    const s = new Set<string>()
+    for (const e of visibleEdges) {
+      s.add(e.source)
+      s.add(e.target)
+    }
+    return s
+  }, [visibleEdges])
+
+  const visibleRawNodes = useMemo(
+    () => (showDisconnected ? rawNodes : rawNodes.filter(n => connectedNodeIds.has(n.id))),
+    [rawNodes, showDisconnected, connectedNodeIds],
+  )
+
   const nodes = useMemo<LayoutNode[]>(() => {
-    return rawNodes.map((node, index) => {
+    return visibleRawNodes.map((node, index) => {
       const pos = positions[node.id] ?? {
-        x: 500 + Math.cos((index / Math.max(1, rawNodes.length)) * Math.PI * 2) * 200,
-        y: 310 + Math.sin((index / Math.max(1, rawNodes.length)) * Math.PI * 2) * 140,
+        x: 500 + Math.cos((index / Math.max(1, visibleRawNodes.length)) * Math.PI * 2) * 200,
+        y: 310 + Math.sin((index / Math.max(1, visibleRawNodes.length)) * Math.PI * 2) * 140,
       }
       return {
         ...node,
@@ -363,36 +526,42 @@ export default function KnowledgeGraph({
         y: pos.y,
       }
     })
-  }, [rawNodes, positions])
+  }, [visibleRawNodes, positions])
 
   const nodeById = useMemo(() => new Map(nodes.map(n => [n.id, n])), [nodes])
-  const edgeById = useMemo(() => new Map(edges.map(e => [e.id, e])), [edges])
+  const edgeById = useMemo(() => new Map(visibleEdges.map(e => [e.id, e])), [visibleEdges])
+
+  // Precomputed O(1) adjacency lookup for flicker-free, fast hover highlighting
+  const { nodeEdgesMap, adjacencyMap } = useMemo(() => {
+    const edgeMap = new Map<string, GraphEdgeOut[]>()
+    const adj = new Map<string, Set<string>>()
+    for (const n of nodes) {
+      edgeMap.set(n.id, [])
+      adj.set(n.id, new Set())
+    }
+    for (const e of visibleEdges) {
+      if (!nodeById.has(e.source) || !nodeById.has(e.target)) continue
+      edgeMap.get(e.source)?.push(e)
+      edgeMap.get(e.target)?.push(e)
+      adj.get(e.source)?.add(e.target)
+      adj.get(e.target)?.add(e.source)
+    }
+    return { nodeEdgesMap: edgeMap, adjacencyMap: adj }
+  }, [nodes, visibleEdges, nodeById])
 
   const hoveredNode = hoveredId ? nodeById.get(hoveredId) ?? null : null
   const hoveredEdge = hoveredEdgeId ? edgeById.get(hoveredEdgeId) ?? null : null
+  const selectedNode = selectedId ? nodeById.get(selectedId) ?? null : null
+  const selectedEdge = selectedEdgeId ? edgeById.get(selectedEdgeId) ?? null : null
 
-  const activeId = hoveredId ?? selectedId
-  const activeEdges = useMemo(
-    () => (activeId ? edges.filter(e => e.source === activeId || e.target === activeId) : []),
-    [edges, activeId],
+  const hoveredNeighborIds = useMemo(
+    () => (hoveredId ? adjacencyMap.get(hoveredId) ?? new Set<string>() : new Set<string>()),
+    [hoveredId, adjacencyMap],
   )
-  const hoveredNodeEdges = useMemo(
-    () => (hoveredId ? edges.filter(e => e.source === hoveredId || e.target === hoveredId) : []),
-    [edges, hoveredId],
-  )
-  const hoveredNeighborIds = useMemo(() => {
-    const ids = new Set<string>()
-    if (!hoveredId) return ids
-    for (const e of hoveredNodeEdges) {
-      ids.add(e.source === hoveredId ? e.target : e.source)
-    }
-    return ids
-  }, [hoveredNodeEdges, hoveredId])
 
-  // Group edges between the same pair of nodes so multi-edges fan out cleanly
   const edgeGeometries = useMemo(() => {
     const pairBuckets = new Map<string, GraphEdgeOut[]>()
-    for (const edge of edges) {
+    for (const edge of visibleEdges) {
       const key = edge.source < edge.target ? `${edge.source}::${edge.target}` : `${edge.target}::${edge.source}`
       const list = pairBuckets.get(key)
       if (list) list.push(edge)
@@ -400,18 +569,18 @@ export default function KnowledgeGraph({
     }
 
     const result = new Map<string, { d: string; midX: number; midY: number }>()
-    for (const edge of edges) {
+    for (const edge of visibleEdges) {
       const a = nodeById.get(edge.source)
       const b = nodeById.get(edge.target)
       if (!a || !b) continue
       const key = edge.source < edge.target ? `${edge.source}::${edge.target}` : `${edge.target}::${edge.source}`
       const bucket = pairBuckets.get(key) ?? [edge]
-      const indexInPair = bucket.indexOf(edge)
-      result.set(edge.id, edgeCurve(a, b, indexInPair, bucket.length))
+      result.set(edge.id, edgeCurve(a, b, bucket.indexOf(edge), bucket.length))
     }
     return result
-  }, [edges, nodeById])
+  }, [visibleEdges, nodeById])
 
+  // Hover handlers with 130ms grace timer to prevent flickering
   const cancelHoverClear = useCallback(() => {
     if (hoverTimerRef.current !== null) {
       window.clearTimeout(hoverTimerRef.current)
@@ -428,35 +597,127 @@ export default function KnowledgeGraph({
   }, [cancelHoverClear])
 
   const handleNodeEnter = useCallback((id: string) => {
-    if (draggingId) return
+    if (draggingId || isPanning) return
     cancelHoverClear()
     setHoveredEdgeId(null)
     setHoveredId(id)
-  }, [cancelHoverClear, draggingId])
+  }, [cancelHoverClear, draggingId, isPanning])
 
   const handleEdgeEnter = useCallback((id: string) => {
-    if (draggingId) return
+    if (draggingId || isPanning) return
     cancelHoverClear()
     setHoveredId(null)
     setHoveredEdgeId(id)
-  }, [cancelHoverClear, draggingId])
+  }, [cancelHoverClear, draggingId, isPanning])
 
-  const handleTidy = useCallback(() => {
-    if (!rawNodes.length) return
-    setHoveredId(null)
-    setHoveredEdgeId(null)
-    setIsTidying(true)
-    setPositions(computeTidyLayout(rawNodes, edges))
-    if (tidyTimerRef.current !== null) window.clearTimeout(tidyTimerRef.current)
-    tidyTimerRef.current = window.setTimeout(() => setIsTidying(false), 450)
-  }, [rawNodes, edges])
+  // Cursor-centred wheel zoom & trackpad pan
+  const applyZoomAroundPoint = useCallback((nextZoomRaw: number, clientX?: number, clientY?: number) => {
+    const vp = viewportRef.current
+    const oldZoom = zoomRef.current
+    const newZoom = clamp(+nextZoomRaw.toFixed(3), MIN_ZOOM, MAX_ZOOM)
+    if (newZoom === oldZoom || !vp) {
+      setZoom(newZoom)
+      return
+    }
+    const rect = vp.getBoundingClientRect()
+    const anchorX = clientX !== undefined ? clientX - rect.left : rect.width / 2
+    const anchorY = clientY !== undefined ? clientY - rect.top : rect.height / 2
+    const oldPan = panRef.current
+    const worldX = (anchorX - oldPan.x) / oldZoom
+    const worldY = (anchorY - oldPan.y) / oldZoom
+    setZoom(newZoom)
+    setPan({
+      x: Math.round(anchorX - worldX * newZoom),
+      y: Math.round(anchorY - worldY * newZoom),
+    })
+  }, [])
 
+  useEffect(() => {
+    const vp = viewportRef.current
+    if (!vp) return
+    const handleWheel = (e: WheelEvent) => {
+      e.preventDefault()
+      // Trackpad two-finger horizontal/vertical pan vs wheel/pinch zoom
+      if (!e.ctrlKey && (Math.abs(e.deltaX) > 2 || e.shiftKey)) {
+        setPan(prev => ({
+          x: Math.round(prev.x - (e.shiftKey ? e.deltaY : e.deltaX)),
+          y: Math.round(prev.y - (e.shiftKey ? 0 : e.deltaY)),
+        }))
+        return
+      }
+      const factor = e.ctrlKey ? 1 - e.deltaY * 0.008 : e.deltaY < 0 ? 1.1 : 0.91
+      applyZoomAroundPoint(zoomRef.current * factor, e.clientX, e.clientY)
+    }
+    vp.addEventListener('wheel', handleWheel, { passive: false })
+    return () => vp.removeEventListener('wheel', handleWheel)
+  }, [applyZoomAroundPoint])
+
+  // Pinch-to-zoom & 1-finger touch panning
+  const activeTouchesRef = useRef<Map<number, Point>>(new Map())
+  const pinchStartDistRef = useRef<number | null>(null)
+  const pinchStartZoomRef = useRef<number>(1)
+
+  const handleViewportPointerDown = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.pointerType === 'touch') {
+      activeTouchesRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY })
+      if (activeTouchesRef.current.size === 2) {
+        const pts = Array.from(activeTouchesRef.current.values())
+        pinchStartDistRef.current = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y)
+        pinchStartZoomRef.current = zoomRef.current
+        return
+      }
+    }
+    if (event.button !== 0 && event.pointerType === 'mouse') return
+    const target = event.target as HTMLElement
+    if (target.closest('.kg-node-wrap') || target.closest('.kg-edge-hit')) return
+
+    const startClientX = event.clientX
+    const startClientY = event.clientY
+    const startPan = panRef.current
+    let moved = false
+    setIsPanning(true)
+
+    const handleMove = (moveEvent: PointerEvent) => {
+      if (moveEvent.pointerType === 'touch' && activeTouchesRef.current.size >= 2) {
+        activeTouchesRef.current.set(moveEvent.pointerId, { x: moveEvent.clientX, y: moveEvent.clientY })
+        const pts = Array.from(activeTouchesRef.current.values())
+        if (pts.length === 2 && pinchStartDistRef.current) {
+          const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y)
+          const midX = (pts[0].x + pts[1].x) / 2
+          const midY = (pts[0].y + pts[1].y) / 2
+          applyZoomAroundPoint(pinchStartZoomRef.current * (dist / pinchStartDistRef.current), midX, midY)
+        }
+        return
+      }
+      const dx = moveEvent.clientX - startClientX
+      const dy = moveEvent.clientY - startClientY
+      if (!moved && Math.hypot(dx, dy) > 3) moved = true
+      setPan({ x: Math.round(startPan.x + dx), y: Math.round(startPan.y + dy) })
+    }
+
+    const handleUp = (upEvent: PointerEvent) => {
+      activeTouchesRef.current.delete(upEvent.pointerId)
+      if (activeTouchesRef.current.size < 2) pinchStartDistRef.current = null
+      window.removeEventListener('pointermove', handleMove)
+      window.removeEventListener('pointerup', handleUp)
+      window.removeEventListener('pointercancel', handleUp)
+      setIsPanning(false)
+      if (!moved) {
+        setHoveredId(null)
+        setHoveredEdgeId(null)
+      }
+    }
+
+    window.addEventListener('pointermove', handleMove)
+    window.addEventListener('pointerup', handleUp)
+    window.addEventListener('pointercancel', handleUp)
+  }, [applyZoomAroundPoint])
+
+  // Node dragging (preserves manual positions, does not move other nodes, suppresses click)
   const handleNodePointerDown = useCallback((event: React.PointerEvent<HTMLDivElement>, node: LayoutNode) => {
-    if (event.button !== 0) return
-    const worldEl = worldRef.current
-    if (!worldEl) return
-
+    if (event.button !== 0 && event.pointerType === 'mouse') return
     event.stopPropagation()
+
     const startClientX = event.clientX
     const startClientY = event.clientY
     const startX = node.x
@@ -479,10 +740,9 @@ export default function KnowledgeGraph({
         setHoveredEdgeId(null)
       }
 
-      const rect = worldEl.getBoundingClientRect()
-      if (!rect.width || !rect.height) return
-      const nextX = clamp(startX + dxPx * (WORLD_W / rect.width), NODE_MIN_X, NODE_MAX_X)
-      const nextY = clamp(startY + dyPx * (WORLD_H / rect.height), NODE_MIN_Y, NODE_MAX_Y)
+      const z = zoomRef.current
+      const nextX = clamp(startX + dxPx / z, -400, WORLD_W + 400)
+      const nextY = clamp(startY + dyPx / z, -300, WORLD_H + 300)
       setPositions(prev => ({
         ...prev,
         [node.id]: { x: nextX, y: nextY },
@@ -506,70 +766,36 @@ export default function KnowledgeGraph({
     window.addEventListener('pointercancel', handleUp)
   }, [cancelHoverClear])
 
-  // Position and strictly clamp the hover card inside the graph canvas margins
-  useLayoutEffect(() => {
-    if (draggingId || (!hoveredNode && !hoveredEdge)) {
-      setCardPos(prev => (prev.ready ? { ...prev, ready: false } : prev))
-      return
-    }
-    const canvasEl = canvasRef.current
-    const worldEl = worldRef.current
-    const cardEl = cardRef.current
-    if (!canvasEl || !worldEl || !cardEl) return
+  const applyLayoutMode = useCallback((mode: LayoutMode) => {
+    setLayoutMode(mode)
+    if (!rawNodes.length) return
+    setIsTidying(true)
+    const nextPos = computeLayout(mode, rawNodes, visibleEdges, selectedId)
+    setPositions(nextPos)
+    if (tidyTimerRef.current !== null) window.clearTimeout(tidyTimerRef.current)
+    tidyTimerRef.current = window.setTimeout(() => setIsTidying(false), 450)
+  }, [rawNodes, visibleEdges, selectedId])
 
-    const canvasRect = canvasEl.getBoundingClientRect()
-    const worldRect = worldEl.getBoundingClientRect()
-    const marginSide = 16
-    const marginTop = 76
-    const marginBottom = 16
-    const maxHeight = Math.max(180, Math.min(360, canvasRect.height - marginTop - marginBottom))
-    const cardW = cardEl.offsetWidth || 286
-    const cardH = Math.min(cardEl.offsetHeight || 260, maxHeight)
+  const handleFocusSelected = useCallback(() => {
+    if (!selectedNode || !viewportRef.current) return
+    const rect = viewportRef.current.getBoundingClientRect()
+    const targetZ = Math.max(zoomRef.current, 1.2)
+    setZoom(targetZ)
+    setPan({
+      x: Math.round(rect.width / 2 - selectedNode.x * targetZ),
+      y: Math.round(rect.height / 2 - selectedNode.y * targetZ),
+    })
+  }, [selectedNode])
 
-    let anchorX = canvasRect.width / 2
-    let anchorY = canvasRect.height / 2
-    let nodeHalfW = 14
-
-    if (hoveredNode) {
-      const nodeWrap = nodeRefs.current.get(hoveredNode.id)
-      if (nodeWrap) {
-        const nr = nodeWrap.getBoundingClientRect()
-        anchorX = nr.left - canvasRect.left + nr.width / 2
-        anchorY = nr.top - canvasRect.top + nr.height / 2
-        nodeHalfW = nr.width / 2
-      } else {
-        anchorX = (worldRect.left - canvasRect.left) + (hoveredNode.x / WORLD_W) * worldRect.width
-        anchorY = (worldRect.top - canvasRect.top) + (hoveredNode.y / WORLD_H) * worldRect.height
-        nodeHalfW = 78
-      }
-    } else if (hoveredEdge) {
-      const geom = edgeGeometries.get(hoveredEdge.id)
-      if (geom) {
-        anchorX = (worldRect.left - canvasRect.left) + (geom.midX / WORLD_W) * worldRect.width
-        anchorY = (worldRect.top - canvasRect.top) + (geom.midY / WORLD_H) * worldRect.height
-      }
-    }
-
-    let left = anchorX + nodeHalfW + 12
-    if (left + cardW > canvasRect.width - marginSide) {
-      left = anchorX - nodeHalfW - cardW - 12
-    }
-    const maxLeft = Math.max(marginSide, canvasRect.width - cardW - marginSide)
-    left = clamp(left, marginSide, maxLeft)
-
-    const maxTop = Math.max(marginTop, canvasRect.height - cardH - marginBottom)
-    const top = clamp(anchorY - cardH / 2, marginTop, maxTop)
-
-    setCardPos({ left: Math.round(left), top: Math.round(top), maxHeight, ready: true })
-  }, [hoveredNode, hoveredEdge, draggingId, positions, zoom, scrollTick, edgeGeometries])
-
-  const hoverActive = !draggingId && (hoveredId !== null || hoveredEdge !== null)
+  const hoverActive = !draggingId && !isPanning && (hoveredId !== null || hoveredEdge !== null)
+  const zoomTierClass = zoom < 0.72 ? 'zoom-low' : zoom >= 1.15 ? 'zoom-high' : 'zoom-mid'
 
   function nodeClass(node: LayoutNode) {
     const isHoveredNode = hoveredId === node.id
     const isNeighbor = hoveredNeighborIds.has(node.id)
     const isEdgeEndpoint = hoveredEdge !== null && (hoveredEdge.source === node.id || hoveredEdge.target === node.id)
-    const isBright = isHoveredNode || isNeighbor || isEdgeEndpoint
+    const isSelectedEndpoint = !hoverActive && selectedEdge !== null && (selectedEdge.source === node.id || selectedEdge.target === node.id)
+    const isBright = isHoveredNode || isNeighbor || isEdgeEndpoint || isSelectedEndpoint
     const isDimmedByHover = hoverActive && !isBright
 
     return [
@@ -578,70 +804,120 @@ export default function KnowledgeGraph({
       node.id === selectedId ? 'is-selected' : '',
       isHoveredNode ? 'is-hovered-node' : '',
       isNeighbor ? 'is-neighbor' : '',
-      isEdgeEndpoint ? 'is-edge-endpoint' : '',
+      isEdgeEndpoint || isSelectedEndpoint ? 'is-edge-endpoint' : '',
       draggingId === node.id ? 'is-dragging' : '',
       isDimmedByHover ? 'is-dimmed' : '',
     ].filter(Boolean).join(' ')
   }
 
-  const nodeEvidenceDocs = useMemo(() => {
-    if (!hoveredNode) return []
+  // Persistent selection panel data
+  const selectedNodeEdges = useMemo(
+    () => (selectedNode ? nodeEdgesMap.get(selectedNode.id) ?? [] : []),
+    [selectedNode, nodeEdgesMap],
+  )
+  const selectedNodeEvidenceDocs = useMemo(() => {
+    if (!selectedNode) return []
     return Array.from(
       new Map(
-        hoveredNodeEdges.flatMap(e => e.evidence.map(ev => [ev.document_id, ev] as const)),
+        selectedNodeEdges.flatMap(e => e.evidence.map(ev => [ev.document_id, ev] as const)),
       ).values(),
     )
-  }, [hoveredNode, hoveredNodeEdges])
+  }, [selectedNode, selectedNodeEdges])
 
-  const edgeEvidenceItems = useMemo(() => {
-    if (!hoveredEdge) return []
+  const activeDetailEdge = selectedEdge
+  const activeDetailEdgeSource = activeDetailEdge ? nodeById.get(activeDetailEdge.source) ?? null : null
+  const activeDetailEdgeTarget = activeDetailEdge ? nodeById.get(activeDetailEdge.target) ?? null : null
+  const activeDetailEdgeEvidence = useMemo(() => {
+    if (!activeDetailEdge) return []
     return Array.from(
       new Map(
-        hoveredEdge.evidence.map(ev => [`${ev.document_id}:${ev.page}:${ev.text}`, ev] as const),
+        activeDetailEdge.evidence.map(ev => [`${ev.document_id}:${ev.page}:${ev.text}`, ev] as const),
       ).values(),
     )
-  }, [hoveredEdge])
-
-  const edgeSourceNode = hoveredEdge ? nodeById.get(hoveredEdge.source) ?? null : null
-  const edgeTargetNode = hoveredEdge ? nodeById.get(hoveredEdge.target) ?? null : null
+  }, [activeDetailEdge])
 
   return (
     <div className="kg-page">
-      <section className="kg-canvas-area" ref={canvasRef} aria-label="Interactive knowledge graph">
+      <section className="kg-canvas-area" aria-label="Interactive knowledge graph">
+        {/* Compact floating graph toolbar */}
         <div className="kg-floating-top">
-          <div className="kg-canvas-controls">
+          <div className="kg-canvas-controls" role="toolbar" aria-label="Graph navigation and layout controls">
+            <select
+              className="kg-layout-select"
+              aria-label="Graph layout algorithm"
+              value={layoutMode}
+              onChange={e => applyLayoutMode(e.target.value as LayoutMode)}
+            >
+              <option value="force">Force layout</option>
+              <option value="hierarchical">Hierarchical</option>
+              <option value="radial">Radial</option>
+            </select>
+
             <button
               type="button"
-              className="kg-tidy-btn"
-              aria-label="Tidy graph layout"
-              title="Tidy up congested nodes"
-              disabled={!nodes.length}
-              onClick={handleTidy}
+              className={`kg-toggle-btn ${showLabels ? 'is-on' : ''}`}
+              title="Toggle node and edge labels"
+              onClick={() => setShowLabels(v => !v)}
             >
-              <Sparkles size={14} />
-              <span>Tidy</span>
+              <Tag size={13} />
+              <span>Labels</span>
             </button>
-            <button aria-label="Refresh graph" title="Refresh graph" onClick={() => setReloadTick(t => t + 1)}><RefreshCw size={15} /></button>
-            <button aria-label="Zoom out" disabled={zoom <= .7} onClick={() => setZoom(z => Math.max(.7, +(z - .1).toFixed(1)))}><Minus size={16} /></button>
-            <span>{Math.round(zoom * 100)}%</span>
-            <button aria-label="Zoom in" disabled={zoom >= 1.6} onClick={() => setZoom(z => Math.min(1.6, +(z + .1).toFixed(1)))}><Plus size={16} /></button>
+
             <button
-              aria-label="Reset graph view"
-              title="Reset zoom and layout"
-              onClick={() => {
-                setZoom(1)
-                setSelectedId(nodes[0]?.id ?? null)
-                setHoveredId(null)
-                setHoveredEdgeId(null)
-                setPositions(computeTidyLayout(rawNodes, edges))
-              }}
+              type="button"
+              className={`kg-toggle-btn ${showSuggested ? 'is-on' : ''}`}
+              title="Toggle suggested relationships"
+              onClick={() => setShowSuggested(v => !v)}
             >
-              <Focus size={16} />
+              <GitBranch size={13} />
+              <span>Suggested</span>
+            </button>
+
+            <button
+              type="button"
+              className={`kg-toggle-btn ${showDisconnected ? 'is-on' : ''}`}
+              title="Toggle disconnected nodes"
+              onClick={() => setShowDisconnected(v => !v)}
+            >
+              {showDisconnected ? <Eye size={13} /> : <EyeOff size={13} />}
+              <span>Isolated</span>
+            </button>
+
+            <span className="kg-ctrl-sep" aria-hidden="true" />
+
+            <button aria-label="Zoom out" title="Zoom out" disabled={zoom <= MIN_ZOOM} onClick={() => applyZoomAroundPoint(zoom - 0.15)}>
+              <Minus size={15} />
+            </button>
+            <span className="kg-zoom-pct">{Math.round(zoom * 100)}%</span>
+            <button aria-label="Zoom in" title="Zoom in" disabled={zoom >= MAX_ZOOM} onClick={() => applyZoomAroundPoint(zoom + 0.15)}>
+              <Plus size={15} />
+            </button>
+
+            <button aria-label="Fit graph to screen" title="Fit graph to screen" onClick={() => centerGraphInViewport(-1, positions)}>
+              <Maximize2 size={14} />
+            </button>
+            <button aria-label="Reset zoom" title="Reset zoom (100%)" onClick={() => centerGraphInViewport(1, positions)}>
+              <Focus size={14} />
+            </button>
+            <button aria-label="Reset layout" title="Reset layout" onClick={() => applyLayoutMode(layoutMode)}>
+              <RotateCcw size={14} />
+            </button>
+            <button aria-label="Focus selected node" title="Focus selected node" disabled={!selectedNode} onClick={handleFocusSelected}>
+              <Crosshair size={14} />
+            </button>
+            <button aria-label="Refresh graph" title="Reload graph from server" onClick={() => setReloadTick(t => t + 1)}>
+              <RefreshCw size={14} />
             </button>
           </div>
         </div>
 
-        <div className="kg-viewport" onScroll={() => setScrollTick(t => t + 1)}>
+        {/* Interactive pan/zoom viewport */}
+        <div
+          ref={viewportRef}
+          className={`kg-viewport ${isPanning ? 'is-panning' : ''}`}
+          onPointerDown={handleViewportPointerDown}
+          onMouseLeave={scheduleHoverClear}
+        >
           {loading ? (
             <div className="kg-empty-state"><strong>Loading knowledge graph…</strong><p>Fetching connected entities and relationships.</p></div>
           ) : error ? (
@@ -650,9 +926,13 @@ export default function KnowledgeGraph({
             <div className="kg-empty-state"><strong>No graph entities yet</strong><p>Upload and process documents in Upload lab to build entity and relationship links.</p></div>
           ) : (
             <div
-              ref={worldRef}
-              className={`kg-world ${draggingId ? 'is-dragging' : ''} ${isTidying ? 'is-tidying' : ''}`}
-              style={{ width: `${100 * zoom}%`, height: `${100 * zoom}%`, minWidth: `${760 * zoom}px`, minHeight: `${540 * zoom}px` }}
+              className={`kg-world ${zoomTierClass} ${showLabels ? '' : 'labels-hidden'} ${draggingId ? 'is-dragging' : ''} ${isTidying ? 'is-tidying' : ''}`}
+              style={{
+                width: `${WORLD_W}px`,
+                height: `${WORLD_H}px`,
+                transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
+                transformOrigin: '0 0',
+              }}
             >
               <svg className="kg-edges" viewBox={`0 0 ${WORLD_W} ${WORLD_H}`} preserveAspectRatio="none" aria-hidden="true">
                 <defs>
@@ -660,24 +940,26 @@ export default function KnowledgeGraph({
                     <path d="M 0 0 L 10 5 L 0 10 z" fill="#8caa98" />
                   </marker>
                   <marker id="kg-arrow-active" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
-                    <path d="M 0 0 L 10 5 L 0 10 z" fill="#2b694e" />
+                    <path d="M 0 0 L 10 5 L 0 10 z" fill="#1f5c4b" />
                   </marker>
                 </defs>
-                {edges.map((edge, i) => {
+                {visibleEdges.map(edge => {
                   const geom = edgeGeometries.get(edge.id)
                   if (!geom) return null
 
                   const isHoveredEdge = hoveredEdgeId === edge.id
+                  const isSelectedEdge = !hoverActive && selectedEdgeId === edge.id
                   const isConnectedToHoveredNode = hoveredId !== null && (edge.source === hoveredId || edge.target === hoveredId)
                   const isConnectedToSelected = !hoverActive && selectedId !== null && (edge.source === selectedId || edge.target === selectedId)
-                  const isActive = isHoveredEdge || isConnectedToHoveredNode || isConnectedToSelected
+                  const isActive = isHoveredEdge || isSelectedEdge || isConnectedToHoveredNode || isConnectedToSelected
                   const isDimmed = hoverActive && !isHoveredEdge && !isConnectedToHoveredNode
+                  const isConfirmed = edge.status === 'CONFIRMED'
+                  const showEdgeLabel = isHoveredEdge || isSelectedEdge || (zoom >= 1.15 && showLabels && !hoverActive)
 
                   return (
                     <g key={edge.id}>
                       <path
-                        className={`kg-edge ${isActive ? 'is-active' : ''} ${isHoveredEdge ? 'is-edge-hovered' : ''} ${isDimmed ? 'is-dimmed' : ''}`}
-                        style={{ animationDelay: `${i * 50}ms` }}
+                        className={`kg-edge ${isConfirmed ? 'is-confirmed' : 'is-suggested'} ${isActive ? 'is-active' : ''} ${isHoveredEdge || isSelectedEdge ? 'is-edge-hovered' : ''} ${isDimmed ? 'is-dimmed' : ''}`}
                         d={geom.d}
                         markerEnd={isActive ? 'url(#kg-arrow-active)' : 'url(#kg-arrow)'}
                       />
@@ -686,13 +968,26 @@ export default function KnowledgeGraph({
                         d={geom.d}
                         onMouseEnter={() => handleEdgeEnter(edge.id)}
                         onMouseLeave={scheduleHoverClear}
+                        onClick={e => {
+                          e.stopPropagation()
+                          setSelectedId(null)
+                          setSelectedEdgeId(prev => (prev === edge.id ? null : edge.id))
+                        }}
                       />
+                      {showEdgeLabel && (
+                        <g transform={`translate(${geom.midX}, ${geom.midY})`} className="kg-edge-label-group">
+                          <rect x="-52" y="-10" width="104" height="20" rx="6" className="kg-edge-label-bg" />
+                          <text textAnchor="middle" dominantBaseline="central" className="kg-edge-label-text">
+                            {formatRelationType(edge.type)}
+                          </text>
+                        </g>
+                      )}
                     </g>
                   )
                 })}
               </svg>
 
-              {nodes.map((node, index) => {
+              {nodes.map(node => {
                 const isHovered = hoveredId === node.id
                 const isConnectedHighlight = hoveredNeighborIds.has(node.id)
                   || (hoveredEdge !== null && (hoveredEdge.source === node.id || hoveredEdge.target === node.id))
@@ -700,37 +995,42 @@ export default function KnowledgeGraph({
                 return (
                   <div
                     key={node.id}
-                    ref={el => {
-                      if (el) nodeRefs.current.set(node.id, el)
-                      else nodeRefs.current.delete(node.id)
-                    }}
                     className={`kg-node-wrap ${isHovered ? 'is-hovered' : ''} ${isConnectedHighlight ? 'is-highlighted' : ''} ${draggingId === node.id ? 'is-dragging' : ''}`}
-                    style={{ left: `${node.x / 10}%`, top: `${node.y / 6}%` }}
+                    style={{ left: `${node.x}px`, top: `${node.y}px` }}
                     onMouseEnter={() => handleNodeEnter(node.id)}
                     onMouseLeave={scheduleHoverClear}
                     onPointerDown={event => handleNodePointerDown(event, node)}
                   >
                     <button
+                      type="button"
                       className={nodeClass(node)}
-                      style={{ animationDelay: `${index * 40}ms` }}
                       onClick={() => {
                         if (didDragRef.current) {
                           didDragRef.current = false
                           return
                         }
+                        setSelectedEdgeId(null)
                         setSelectedId(prev => (prev === node.id ? null : node.id))
                       }}
                       aria-pressed={selectedId === node.id}
                       aria-label={`${node.label}, ${node.type}`}
                     >
                       <span className="kg-node-icon">
-                        {node.kind === 'document' ? <FileText size={19} /> : node.kind === 'person' ? <UserRound size={19} /> : <Workflow size={21} />}
+                        {node.kind === 'document' ? <FileText size={18} /> : node.kind === 'person' ? <UserRound size={18} /> : <Workflow size={19} />}
                       </span>
                       <span className="kg-node-copy">
                         <strong>{node.label}</strong>
-                        <small>{node.type}</small>
+                        <small className="kg-node-sub">{node.type} · {shortNodeId(node.id)}</small>
                       </span>
                     </button>
+
+                    {/* Lightweight hover tooltip (never opens/replaces persistent selection) */}
+                    {isHovered && !draggingId && (
+                      <div className="kg-node-tooltip" role="tooltip">
+                        <strong>{node.label}</strong>
+                        <span>{node.type} · {kindLabel[node.kind]} · {shortNodeId(node.id)}</span>
+                      </div>
+                    )}
                   </div>
                 )
               })}
@@ -738,48 +1038,53 @@ export default function KnowledgeGraph({
           )}
         </div>
 
-        {!draggingId && hoveredNode && (
-          <div
-            ref={cardRef}
-            className="kg-hover-card"
-            style={{
-              left: `${cardPos.left}px`,
-              top: `${cardPos.top}px`,
-              maxHeight: `${cardPos.maxHeight}px`,
-              visibility: cardPos.ready ? 'visible' : 'hidden',
-            }}
-            role="dialog"
-            aria-label={`${hoveredNode.label} details`}
-            onMouseEnter={cancelHoverClear}
-            onMouseLeave={scheduleHoverClear}
-          >
+        {/* Compact Legend */}
+        <div className="kg-legend" aria-label="Knowledge graph legend">
+          <span><i className="kg-leg-dot document" /> Artifact</span>
+          <span><i className="kg-leg-dot person" /> Person</span>
+          <span><i className="kg-leg-dot project" /> Entity</span>
+          <span><i className="kg-leg-line solid" /> Confirmed</span>
+          <span><i className="kg-leg-line dashed" /> Suggested</span>
+        </div>
+
+        {/* Persistent Node Selection Details Panel */}
+        {selectedNode && (
+          <aside className="kg-detail-panel" aria-label={`${selectedNode.label} details`}>
             <div className="kg-card-head">
-              <span className={`kg-selected-icon ${hoveredNode.kind}`}>
-                {hoveredNode.kind === 'document' ? <FileText size={18} /> : hoveredNode.kind === 'person' ? <UserRound size={18} /> : <Workflow size={19} />}
+              <span className={`kg-selected-icon ${selectedNode.kind}`}>
+                {selectedNode.kind === 'document' ? <FileText size={18} /> : selectedNode.kind === 'person' ? <UserRound size={18} /> : <Workflow size={19} />}
               </span>
               <div className="kg-card-title">
-                <span className="kg-kind">{hoveredNode.type} · {kindLabel[hoveredNode.kind]}</span>
-                <h3>{hoveredNode.label}</h3>
-                <p>{hoveredNodeEdges.length} connection{hoveredNodeEdges.length === 1 ? '' : 's'}</p>
+                <span className="kg-kind">{selectedNode.type} · {kindLabel[selectedNode.kind]} · {shortNodeId(selectedNode.id)}</span>
+                <h3>{selectedNode.label}</h3>
+                <p>{selectedNodeEdges.length} connection{selectedNodeEdges.length === 1 ? '' : 's'}</p>
               </div>
+              <button type="button" className="kg-panel-close" aria-label="Clear selection" onClick={() => setSelectedId(null)}>
+                <X size={15} />
+              </button>
             </div>
 
             <div className="kg-divider" />
             <div className="kg-relations-title">
               <strong>Relationships</strong>
-              <span>{hoveredNodeEdges.length}</span>
+              <span>{selectedNodeEdges.length}</span>
             </div>
             <div className="kg-relations">
-              {hoveredNodeEdges.map(edge => {
-                const other = nodeById.get(edge.source === hoveredNode.id ? edge.target : edge.source)
+              {selectedNodeEdges.map(edge => {
+                const other = nodeById.get(edge.source === selectedNode.id ? edge.target : edge.source)
                 if (!other) return null
                 return (
-                  <button key={edge.id} className="kg-relation" onClick={() => { setSelectedId(other.id); setHoveredId(other.id) }}>
+                  <button
+                    key={edge.id}
+                    type="button"
+                    className="kg-relation"
+                    onClick={() => { setSelectedEdgeId(null); setSelectedId(other.id) }}
+                  >
                     <span className={`kg-relation-icon ${other.kind}`}>
                       {other.kind === 'document' ? <FileText size={15} /> : other.kind === 'person' ? <UserRound size={15} /> : <Workflow size={15} />}
                     </span>
                     <span>
-                      <small>{formatRelationType(edge.type)} · {Math.round(edge.confidence * 100)}%</small>
+                      <small>{formatRelationType(edge.type)} · {edge.status} · {Math.round(edge.confidence * 100)}%</small>
                       <strong>{other.label}</strong>
                     </span>
                     <ChevronRight size={14} />
@@ -788,17 +1093,17 @@ export default function KnowledgeGraph({
               })}
             </div>
 
-            {nodeEvidenceDocs.length > 0 && (
+            {selectedNodeEvidenceDocs.length > 0 && (
               <>
                 <div className="kg-divider" />
                 <div className="kg-relations-title">
                   <strong>Source documents</strong>
-                  <span>{nodeEvidenceDocs.length}</span>
+                  <span>{selectedNodeEvidenceDocs.length}</span>
                 </div>
                 <div className="kg-pdf-list">
-                  {nodeEvidenceDocs.map(ev => (
+                  {selectedNodeEvidenceDocs.map(ev => (
                     <div key={`${ev.document_id}:${ev.page}`} style={{ display: 'flex', gap: 6, alignItems: 'stretch' }}>
-                      <button className="kg-pdf-link" style={{ flex: 1 }} onClick={() => onOpenDocumentId(ev.document_id)}>
+                      <button type="button" className="kg-pdf-link" style={{ flex: 1 }} onClick={() => onOpenDocumentId(ev.document_id)}>
                         <span className="kg-relation-icon document"><FileText size={15} /></span>
                         <span>
                           <strong>Page {ev.page}</strong>
@@ -806,7 +1111,7 @@ export default function KnowledgeGraph({
                         </span>
                         <ChevronRight size={14} />
                       </button>
-                      {onAddDocumentsToAssistant && hoveredNode.kind !== 'document' && (
+                      {onAddDocumentsToAssistant && selectedNode.kind !== 'document' && (
                         <button
                           type="button"
                           className="kg-pdf-link"
@@ -821,12 +1126,12 @@ export default function KnowledgeGraph({
                     </div>
                   ))}
                 </div>
-                {onAddDocumentsToAssistant && hoveredNode.kind === 'document' && (
+                {onAddDocumentsToAssistant && selectedNode.kind === 'document' && (
                   <button
                     type="button"
                     className="kg-pdf-link"
                     style={{ marginTop: 6, background: '#e7f1ec', color: '#1a4b3d', fontWeight: 600 }}
-                    onClick={() => onAddDocumentsToAssistant([hoveredNode.id.replace(/^doc:/, '')])}
+                    onClick={() => onAddDocumentsToAssistant([selectedNode.id.replace(/^doc:/, '')])}
                   >
                     <span className="kg-relation-icon document"><Sparkles size={15} /></span>
                     <span><strong>Ask AI about this PDF</strong></span>
@@ -835,90 +1140,48 @@ export default function KnowledgeGraph({
                 )}
               </>
             )}
-          </div>
+          </aside>
         )}
 
-        {!draggingId && hoveredEdge && edgeSourceNode && edgeTargetNode && (
-          <div
-            ref={cardRef}
-            className="kg-hover-card kg-edge-card"
-            style={{
-              left: `${cardPos.left}px`,
-              top: `${cardPos.top}px`,
-              maxHeight: `${cardPos.maxHeight}px`,
-              visibility: cardPos.ready ? 'visible' : 'hidden',
-            }}
-            role="dialog"
-            aria-label={`Relationship ${formatRelationType(hoveredEdge.type)} details`}
-            onMouseEnter={cancelHoverClear}
-            onMouseLeave={scheduleHoverClear}
-          >
+        {/* Persistent Edge Relationship Details Panel */}
+        {activeDetailEdge && activeDetailEdgeSource && activeDetailEdgeTarget && (
+          <aside className="kg-detail-panel" aria-label={`${formatRelationType(activeDetailEdge.type)} relationship details`}>
             <div className="kg-card-head">
-              <span className="kg-selected-icon project">
-                <Workflow size={18} />
-              </span>
+              <span className="kg-selected-icon project"><ArrowRight size={18} /></span>
               <div className="kg-card-title">
-                <span className="kg-kind">Connection · {Math.round(hoveredEdge.confidence * 100)}% confidence</span>
-                <h3>{formatRelationType(hoveredEdge.type)}</h3>
-                <p>{edgeEvidenceItems.length} supporting snippet{edgeEvidenceItems.length === 1 ? '' : 's'}</p>
+                <span className="kg-kind">{activeDetailEdge.status} · {Math.round(activeDetailEdge.confidence * 100)}% confidence</span>
+                <h3>{formatRelationType(activeDetailEdge.type)}</h3>
+                <p>{activeDetailEdgeSource.label} → {activeDetailEdgeTarget.label}</p>
               </div>
-            </div>
-
-            <div className="kg-edge-endpoints">
-              <button
-                type="button"
-                className="kg-endpoint-pill"
-                onClick={() => { setSelectedId(edgeSourceNode.id); setHoveredEdgeId(null); setHoveredId(edgeSourceNode.id) }}
-              >
-                <span className={`kg-endpoint-dot ${edgeSourceNode.kind}`} />
-                <span>{edgeSourceNode.label}</span>
-              </button>
-              <ArrowRight size={14} className="kg-endpoint-arrow" />
-              <button
-                type="button"
-                className="kg-endpoint-pill"
-                onClick={() => { setSelectedId(edgeTargetNode.id); setHoveredEdgeId(null); setHoveredId(edgeTargetNode.id) }}
-              >
-                <span className={`kg-endpoint-dot ${edgeTargetNode.kind}`} />
-                <span>{edgeTargetNode.label}</span>
+              <button type="button" className="kg-panel-close" aria-label="Clear relationship selection" onClick={() => setSelectedEdgeId(null)}>
+                <X size={15} />
               </button>
             </div>
 
             <div className="kg-divider" />
             <div className="kg-relations-title">
-              <strong>Why they are connected</strong>
-              <span>{edgeEvidenceItems.length}</span>
+              <strong>Supporting evidence</strong>
+              <span>{activeDetailEdgeEvidence.length}</span>
             </div>
-
-            {edgeEvidenceItems.length > 0 ? (
-              <div className="kg-edge-reasons">
-                {edgeEvidenceItems.map(ev => (
-                  <button
-                    key={`${ev.document_id}:${ev.page}:${ev.text}`}
-                    className="kg-edge-reason"
-                    onClick={() => onOpenDocumentId(ev.document_id)}
-                  >
-                    <p>{ev.text}</p>
-                    <span className="kg-edge-reason-foot">
-                      <span><FileText size={12} /> Open source · Page {ev.page}</span>
-                      <ChevronRight size={13} />
-                    </span>
-                  </button>
-                ))}
-              </div>
-            ) : (
-              <p className="kg-edge-empty">
-                {edgeSourceNode.label} is linked to {edgeTargetNode.label} via {formatRelationType(hoveredEdge.type)}.
-              </p>
-            )}
-          </div>
+            <div className="kg-pdf-list">
+              {activeDetailEdgeEvidence.map(ev => (
+                <button
+                  key={`${ev.document_id}:${ev.page}:${ev.text}`}
+                  type="button"
+                  className="kg-pdf-link"
+                  onClick={() => onOpenDocumentId(ev.document_id)}
+                >
+                  <span className="kg-relation-icon document"><FileText size={15} /></span>
+                  <span>
+                    <strong>Page {ev.page}</strong>
+                    <small title={ev.text}>{ev.text}</small>
+                  </span>
+                  <ChevronRight size={14} />
+                </button>
+              ))}
+            </div>
+          </aside>
         )}
-
-        <div className="kg-legend" aria-hidden="true">
-          <span><i className="kg-legend-dot document" /> Artifacts (Paper/Patent/Grant)</span>
-          <span><i className="kg-legend-dot person" /> People</span>
-          <span><i className="kg-legend-dot project" /> Projects &amp; Orgs</span>
-        </div>
       </section>
     </div>
   )
