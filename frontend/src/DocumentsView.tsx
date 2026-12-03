@@ -24,15 +24,21 @@ const ALL_CATEGORIES = [
   'INTERNSHIP',
   'SCHOLARSHIP',
   'BT_PROJECT',
+  'MBA_RECORD',
   'RESEARCH_PAPER',
   'PATENT',
   'GRANT_SANCTION',
+  'PROJECT_PROPOSAL',
+  'GRANT_UTILIZATION',
+  'SUPERVISION_REGISTER',
+  'PHD_PROGRESS',
   'OFFICIAL_NOTICE',
+  'RECURRING_GRANT',
   'UFM',
   'UNKNOWN',
 ]
 
-const STUDENT_CATEGORIES = ['INTERNSHIP', 'SCHOLARSHIP', 'BT_PROJECT']
+const STUDENT_CATEGORIES = ['INTERNSHIP', 'SCHOLARSHIP', 'BT_PROJECT', 'MBA_RECORD']
 
 function formatGroup(group: string) {
   if (group === 'FACULTY') return 'Faculty'
@@ -143,6 +149,9 @@ type DocumentsViewProps = {
   onOpenUpload?: () => void
   onSelectDocId: (docId: string) => void
   onNotice: (message: string) => void
+  selectedAssistantIds?: string[]
+  onToggleAssistantDoc?: (docId: string) => void
+  onOpenAssistant?: () => void
 }
 
 export default function DocumentsView({
@@ -153,6 +162,9 @@ export default function DocumentsView({
   onOpenUpload,
   onSelectDocId,
   onNotice,
+  selectedAssistantIds,
+  onToggleAssistantDoc,
+  onOpenAssistant,
 }: DocumentsViewProps) {
   const student = user.role === 'STUDENT'
   const isViewer = user.role === 'VIEWER'
@@ -461,6 +473,12 @@ export default function DocumentsView({
             <button className="secondary-button export-button" onClick={() => void handleExportCsv()}>
               <ArrowDownToLine size={17} /> Export CSV
             </button>
+
+            {onOpenAssistant && (
+              <button type="button" className="primary-button" onClick={onOpenAssistant}>
+                <Sparkles size={16} /> Ask AI{selectedAssistantIds?.length ? ` (${selectedAssistantIds.length})` : ''}
+              </button>
+            )}
           </div>
         </div>
 
@@ -544,6 +562,7 @@ export default function DocumentsView({
           <table className="doc-table">
             <thead>
               <tr>
+                {onToggleAssistantDoc && <th aria-label="Select for AI" style={{ width: 34 }} />}
                 <th>DOCUMENT</th>
                 <th>CATEGORY</th>
                 <th>DATE ADDED</th>
@@ -554,6 +573,16 @@ export default function DocumentsView({
             <tbody>
               {rows.map(item => (
                 <tr key={item.id} onClick={() => onSelectDocId(item.id)} tabIndex={0} onKeyDown={e => { if (e.key === 'Enter') onSelectDocId(item.id) }}>
+                  {onToggleAssistantDoc && (
+                    <td onClick={e => e.stopPropagation()}>
+                      <input
+                        type="checkbox"
+                        aria-label={`Select ${item.name} for AI assistant`}
+                        checked={Boolean(selectedAssistantIds?.includes(item.id))}
+                        onChange={() => onToggleAssistantDoc(item.id)}
+                      />
+                    </td>
+                  )}
                   <td>
                     <span className="table-file-icon">{item.type === 'PNG' || item.type === 'TIFF' ? <FileImage size={19} /> : <FileText size={19} />}</span>
                     <span className="table-filename">

@@ -9,6 +9,7 @@ export type AuthUser = {
   role: UserRole
   roll_number: string | null
   active: boolean
+  identity_verified: boolean
   created_at: string
 }
 
@@ -305,13 +306,13 @@ export const api = {
 
   createUser: (
     token: string,
-    payload: { username: string; password: string; display_name: string; role: UserRole; roll_number?: string | null; active?: boolean },
+    payload: { username: string; password: string; display_name: string; role: UserRole; roll_number?: string | null; active?: boolean; identity_verified?: boolean },
   ) => requestJson<AuthUser>('/users', { method: 'POST', token, body: payload }),
 
   updateUser: (
     token: string,
     userId: string,
-    payload: { display_name?: string; role?: UserRole; roll_number?: string | null; active?: boolean; password?: string },
+    payload: { display_name?: string; role?: UserRole; roll_number?: string | null; active?: boolean; identity_verified?: boolean; password?: string },
   ) => requestJson<AuthUser>(`/users/${encodeURIComponent(userId)}`, { method: 'PATCH', token, body: payload }),
 
   uploadDocuments: async (token: string, files: File[], allowDuplicate = false): Promise<{ items: UploadItemResult[] }> => {
@@ -362,6 +363,9 @@ export const api = {
 
   getDocumentPage: (token: string, docId: string, pageNumber: number, versionId?: string) =>
     requestJson<PageOut>(`/documents/${encodeURIComponent(docId)}/pages/${pageNumber}${buildQuery({ version_id: versionId })}`, { token }),
+
+  fetchDocumentPageImage: (token: string, docId: string, pageNumber: number, versionId?: string) =>
+    requestBlob(`/documents/${encodeURIComponent(docId)}/pages/${pageNumber}/image${buildQuery({ version_id: versionId })}`, token),
 
   updateMetadata: (
     token: string,

@@ -61,11 +61,11 @@ export default function AuthPage({ onAuthenticated }: AuthPageProps) {
       const data = mode === 'login'
         ? await api.login(trimmedUser, password)
         : await api.signup({
-            username: trimmedUser,
-            password,
-            display_name: displayName.trim(),
-            roll_number: rollNumber.trim(),
-          })
+          username: trimmedUser,
+          password,
+          display_name: displayName.trim(),
+          roll_number: rollNumber.trim(),
+        })
       onAuthenticated(data.access_token, data.user)
     } catch (err) {
       if (err instanceof ApiError) {
@@ -124,7 +124,7 @@ export default function AuthPage({ onAuthenticated }: AuthPageProps) {
               <>
                 <div className="auth-signup-note">
                   <GraduationCap size={16} />
-                  <span>Student registration only. Department and admin accounts sign in through <strong>Sign in</strong>.</span>
+                  <span>Student registration only. New student accounts stay pending until an administrator verifies your roll number before real records become available.</span>
                 </div>
 
                 <div className="auth-field">

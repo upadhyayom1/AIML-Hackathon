@@ -87,6 +87,24 @@ export default function AdminPanel({ token, user, onSignOut, onNotice }: AdminPa
     }
   }
 
+  async function handleToggleVerified(target: AuthUser) {
+    if (busy) return
+    setBusy(true)
+    try {
+      await api.updateUser(token, target.id, { identity_verified: !target.identity_verified })
+      onNotice(
+        !target.identity_verified
+          ? `Student identity verified for ${target.username} (${target.roll_number || 'no roll'}).`
+          : `Student identity verification revoked for ${target.username}.`,
+      )
+      await refreshAdminData()
+    } catch (err) {
+      onNotice(err instanceof ApiError ? err.message : 'Could not update student verification.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   return (
     <div className="settings-stack">
       <div className="page-heading compact">
@@ -105,7 +123,13 @@ export default function AdminPanel({ token, user, onSignOut, onNotice }: AdminPa
           <div className="setting-detail"><span>Display name</span><strong>{user.display_name}</strong></div>
           <div className="setting-detail"><span>Username</span><strong>@{user.username}</strong></div>
           <div className="setting-detail"><span>Role</span><strong>{user.role}</strong></div>
-          {user.roll_number && <div className="setting-detail"><span>Verified roll number</span><strong>{user.roll_number}</strong></div>}
+          {user.roll_number && <div className="setting-detail"><span>Roll number</span><strong>{user.roll_number}</strong></div>}
+          {user.role === 'STUDENT' && (
+            <div className="setting-detail">
+              <span>Identity verification</span>
+              <strong>{user.identity_verified ? 'Verified' : 'Pending admin verification'}</strong>
+            </div>
+          )}
           <div className="setting-detail"><span>Upload documents</span><strong>{canUpload ? 'Allowed' : 'Restricted'}</strong></div>
           <div className="setting-detail"><span>Review &amp; audit log</span><strong>{canReview ? 'Allowed' : 'Restricted'}</strong></div>
           <div className="setting-detail"><span>Knowledge graph</span><strong>{canViewGraph ? 'Allowed' : 'Restricted'}</strong></div>
@@ -150,20 +174,34 @@ export default function AdminPanel({ token, user, onSignOut, onNotice }: AdminPa
           </form>
           <div className="table-scroll" style={{ marginTop: 14 }}>
             <table className="doc-table">
-              <thead><tr><th>USER</th><th>ROLE</th><th>ROLL NUMBER</th><th>STATUS</th><th>ACTION</th></tr></thead>
+              <thead><tr><th>USER</th><th>ROLE</th><th>ROLL NUMBER</th><th>IDENTITY</th><th>STATUS</th><th>ACTION</th></tr></thead>
               <tbody>
                 {users.map(u => (
                   <tr key={u.id}>
                     <td><span className="table-filename"><strong>{u.display_name}</strong><small>@{u.username}</small></span></td>
                     <td><span className="table-category">{u.role}</span></td>
                     <td>{u.roll_number || '—'}</td>
+                    <td>
+                      {u.role === 'STUDENT' ? (
+                        <span className={`table-status ${u.identity_verified ? 'classified' : 'review'}`}>
+                          <span/>{u.identity_verified ? 'Verified' : 'Pending verification'}
+                        </span>
+                      ) : 'Verified'}
+                    </td>
                     <td><span className={`table-status ${u.active ? 'classified' : 'review'}`}><span/>{u.active ? 'Active' : 'Disabled'}</span></td>
                     <td>
-                      {u.id !== user.id && (
-                        <button className="text-button" disabled={busy} onClick={() => void handleToggleActive(u)}>
-                          {u.active ? 'Disable' : 'Enable'}
-                        </button>
-                      )}
+                      <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                        {u.role === 'STUDENT' && (
+                          <button className="text-button" disabled={busy} onClick={() => void handleToggleVerified(u)}>
+                            {u.identity_verified ? 'Revoke verification' : 'Verify identity'}
+                          </button>
+                        )}
+                        {u.id !== user.id && (
+                          <button className="text-button" disabled={busy} onClick={() => void handleToggleActive(u)}>
+                            {u.active ? 'Disable' : 'Enable'}
+                          </button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ))}

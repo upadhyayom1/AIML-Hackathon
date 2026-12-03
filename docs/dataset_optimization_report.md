@@ -39,13 +39,13 @@ Observed document types across the 15 representative rendered pages:
 | `DOC-11-01` | Journal Research Paper (`Journal`, `Volume / issue`, `Abstract`) | Verified: `RESEARCH_PAPER` (`FACULTY`) |
 | `DOC-19-02` | Conference Publication (`Conference`, `Proceedings ID`) | Verified: `RESEARCH_PAPER` (`FACULTY`) |
 | `DOC-26-03` | Patent Disclosure (`Application reference`, `Inventors`, `Claim summary`) | Verified: `PATENT` (`FACULTY`) |
-| `DOC-05-04` | Research Project Proposal (`Grant reference`, `Budget`, `Milestones`) | Candidate (awaiting 14-category confirmation) |
-| `DOC-05-05` | Faculty Grant Utilization Statement (`Grant reference`, `Sanctioned amount`, `Expenditure`) | Verified: `GRANT` (`DEPARTMENT`) |
-| `DOC-06-06` | Professor Supervision Register (`BTech/MTech/PhD scholar`) | Candidate (awaiting 14-category confirmation) |
-| `DOC-03-07` | PhD Research Progress (`Scholar ID`, `Programme: PhD`, `Review stage`) | Candidate (awaiting 14-category confirmation) |
-| `DOC-08-08` | MBA Semester and Work Experience Record (`Student ID`, `Previous employer`) | Candidate (awaiting 14-category confirmation) |
-| `DOC-09-09` | Recurring Grant Allocation (`Allocation ID`, `Financial year`, `Amount`) | Verified: `GRANT` (`DEPARTMENT`) |
-| `DOC-07-10` | Non-Recurring Capital Grant Sanction (`Grant reference`, `Sanctioned amount`) | Verified: `GRANT` (`DEPARTMENT`) |
+| `DOC-05-04` | Research Project Proposal (`Grant reference`, `Budget`, `Milestones`) | Verified: `PROJECT_PROPOSAL` (`FACULTY`) |
+| `DOC-05-05` | Faculty Grant Utilization Statement (`Grant reference`, `Sanctioned amount`, `Expenditure`) | Verified: `GRANT_UTILIZATION` (`FACULTY`) |
+| `DOC-06-06` | Professor Supervision Register (`BTech/MTech/PhD scholar`) | Verified: `SUPERVISION_REGISTER` (`FACULTY`) |
+| `DOC-03-07` | PhD Research Progress (`Scholar ID`, `Programme: PhD`, `Review stage`) | Verified: `PHD_PROGRESS` (`FACULTY`) |
+| `DOC-08-08` | MBA Semester and Work Experience Record (`Student ID`, `Previous employer`) | Verified: `MBA_RECORD` (`STUDENT`) |
+| `DOC-09-09` | Recurring Grant Allocation (`Allocation ID`, `Financial year`, `Amount`) | Verified: `RECURRING_GRANT` (`DEPARTMENT`) |
+| `DOC-07-10` | Non-Recurring Capital Grant Sanction (`Grant reference`, `Sanctioned amount`) | Verified: `GRANT_SANCTION` (`FACULTY`) |
 | `DOC-10-11` | Official Correspondence (`Letter reference`, `Recipient`, `Subject`, `Body`) | Verified: `OFFICIAL_NOTICE` (`DEPARTMENT`) |
 | `DOC-22-12` | Industrial Internship Completion Record (`Student`, `Supervisor`, `Company`, `Duration`) | Verified: `INTERNSHIP` (`STUDENT`) |
 | `DOC-01-13` | Scholarship Award Record (`Student`, `Supervisor`, `Scheme`, `Amount`) | Verified: `SCHOLARSHIP` (`STUDENT`) |

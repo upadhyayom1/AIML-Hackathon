@@ -1101,3 +1101,63 @@ def test_supervised_ml_minilm_logreg_comparison() -> None:
     assert lr_acc >= 0.50
 
 
+def test_14_category_taxonomy_and_metadata_boundaries() -> None:
+    """Confirm all 14 official categories, GRANT_SANCTION->FACULTY, and clean name/title extraction."""
+    official_cats = [k for k in CATEGORY_TAXONOMY if k != "UNKNOWN"]
+    assert len(official_cats) == 14
+    assert CATEGORY_TAXONOMY["GRANT_SANCTION"]["group"] == "FACULTY"
+    assert CATEGORY_TAXONOMY["RECURRING_GRANT"]["group"] == "DEPARTMENT"
+
+    samples = [
+        (
+            "PROJECT_PROPOSAL",
+            "Research project proposal: Solar air heater\nDate: 2024-09-01\nFaculty: Nidra Vaidya (FAC-001)\nProject reference: PRJ-001\nGrant reference: GRT-001\nDuration: 18 months\nBudget: INR 175,000\nObjectives\nMilestones\nDeliverables",
+        ),
+        (
+            "GRANT_UTILIZATION",
+            "Faculty grant utilization statement\nDocument reference: DOC-01-05\nDate: 2024-09-01\nGrant reference: GRT-001\nPrincipal investigator: Nidra Vaidya\nSanctioned amount: INR 175,000\nExpenditure: INR 87,500\nUtilization\nBalance INR 87,500 remains unspent.",
+        ),
+        (
+            "SUPERVISION_REGISTER",
+            "Professor supervision register\nDocument reference: DOC-01-06\nDate: 2024-09-01\nFaculty: Nidra Vaidya (FAC-001)\nBTech scholar: Mekhala Samra (SYN-BT-001)\nMTech scholar: SYN-MT-001\nPhD scholar: SYN-PHD-001\nSupervision record",
+        ),
+        (
+            "PHD_PROGRESS",
+            "PhD research progress: Solar air heaters\nDocument reference: DOC-01-07\nDate: 2024-09-01\nFaculty: Nidra Vaidya (FAC-001)\nScholar ID: SYN-PHD-001\nProgramme: PhD\nReview stage: Progress seminar",
+        ),
+        (
+            "MBA_RECORD",
+            "MBA semester and work experience record\nDocument reference: DOC-01-08\nDate: 2024-09-01\nStudent ID: SYN-MBA-001\nPrevious employer: Granite Automation Labs\nSubjects\nOperations Management; Business Analytics; Financial Management.\nTutorials and practicals",
+        ),
+        (
+            "RECURRING_GRANT",
+            "Recurring grant allocation\nDocument reference: DOC-01-09\nDate: 2024-09-01\nAllocation ID: REC-001\nFinancial year: 2024-25\nAmount: INR 60,000\nPurpose\nAnnual laboratory consumables, calibration services and routine maintenance.",
+        ),
+    ]
+    for expected_cat, text in samples:
+        res = classify([{"page_number": 1, "text": text, "ocr_confidence": 0.94, "method": "OCR"}])
+        assert res["category"] == expected_cat, f"Expected {expected_cat}, got {res}"
+
+    # Ensure single-line Principal Investigator capture does not swallow next-line labels
+    grant_pages = [
+        {
+            "page_number": 1,
+            "text": (
+                "Non-recurring capital grant sanction\n"
+                "Document reference: DOC-01-10\n"
+                "Date: 2024-09-01\n"
+                "Grant reference: GRT-001\n"
+                "Principal investigator: Nidra Vaidya\n"
+                "Sanctioned amount: INR 175,000\n"
+            ),
+            "ocr_confidence": 0.92,
+            "method": "OCR",
+        }
+    ]
+    g_meta, _, _ = extract_metadata(grant_pages, "GRANT_SANCTION")
+    assert g_meta["faculty_name"] == "Nidra Vaidya"
+    assert g_meta["document_date"] == "2024-09-01"
+    assert g_meta["reference_number"] == "GRT-001"
+    assert g_meta["amount"] == "175000.00"
+
+

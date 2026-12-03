@@ -462,8 +462,63 @@ def _execute_search(
             old_score, pnum, snip = lex_best[did]
             lex_best[did] = (old_score + 0.5, pnum, snip)
         else:
-            snippet_fallback = f"Matched metadata/filename: {fname} — {doc_obj.title}"
-            lex_best[did] = (0.5, None, _safe_snippet(snippet_fallback))
+            matched_page: int | None = None
+            snippet_text: str | None = None
+
+            # Highlight matched date in OCR page text (or metadata summary) for flexible date searches
+            if q_date_range is not None:
+                date_needles: list[str] = []
+                if doc_obj.document_date is not None:
+                    d_val = doc_obj.document_date
+                    date_needles.extend(
+                        [
+                            d_val.isoformat(),
+                            d_val.strftime("%d/%m/%Y"),
+                            d_val.strftime("%d-%m-%Y"),
+                            f"{d_val.day} {d_val.strftime('%B %Y')}",
+                            f"{d_val.day} {d_val.strftime('%b %Y')}",
+                            d_val.strftime("%B %Y"),
+                        ]
+                    )
+                elif isinstance(doc_obj.metadata_json, dict) and doc_obj.metadata_json.get("document_date_partial"):
+                    date_needles.append(str(doc_obj.metadata_json["document_date_partial"]))
+                date_needles.append(q_clean)
+
+                if doc_obj.active_version_id is not None:
+                    page_rows = db.execute(
+                        sa.select(DocumentPage.page_number, DocumentPage.text)
+                        .where(DocumentPage.version_id == doc_obj.active_version_id)
+                        .order_by(DocumentPage.page_number.asc())
+                    ).all()
+                    for prow in page_rows:
+                        ptext = prow.text or ""
+                        lower_p = ptext.lower()
+                        for needle in date_needles:
+                            if needle and needle.lower() in lower_p:
+                                matched_page = int(prow.page_number)
+                                snippet_text = _extract_excerpt(ptext, needle)
+                                break
+                        if snippet_text is not None:
+                            break
+
+                if snippet_text is None:
+                    date_display = (
+                        doc_obj.document_date.isoformat()
+                        if doc_obj.document_date is not None
+                        else str((doc_obj.metadata_json or {}).get("document_date_partial") or q_clean)
+                    )
+                    snippet_text = f"Matched document date: [[MATCH]]{date_display}[[/MATCH]] — {doc_obj.title}"
+
+            if snippet_text is None:
+                # Highlight matching substring in title, filename, reference_number, or student_roll
+                for candidate in (doc_obj.title, fname, doc_obj.reference_number, doc_obj.student_roll):
+                    if candidate and q_clean.lower() in candidate.lower():
+                        snippet_text = f"Matched metadata: {_extract_excerpt(candidate, q_clean, radius=60)}"
+                        break
+                if snippet_text is None:
+                    snippet_text = f"Matched metadata/filename: {fname} — {doc_obj.title}"
+
+            lex_best[did] = (0.5, matched_page, _safe_snippet(snippet_text))
 
     # Semantic search (pgvector cosine distance on authorized embeddings)
     sem_best: dict[uuid.UUID, tuple[float, int | None, str | None]] = {}

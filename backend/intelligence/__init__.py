@@ -79,17 +79,22 @@ VALID_SENSITIVITIES = {"PUBLIC", "INTERNAL", "RESTRICTED", "CONFIDENTIAL", "UNKN
 VALID_STATUSES = {"READY", "NEEDS_REVIEW"}
 VALID_LINK_STATUSES = {"CONFIRMED", "SUGGESTED"}
 
-# Verified official categories from CampusVault problem statement and contracts.
-# Remaining categories of the 14-category target must be confirmed from the
-# actual dataset or backend owner before addition (never fabricated).
+# Confirmed 14-category taxonomy matching the official dataset templates plus UNKNOWN fallback.
+# Demo grant sanctions (with PI / GRT-XXX) belong in GRANT_SANCTION -> FACULTY.
 CATEGORY_TAXONOMY: dict[str, dict[str, str]] = {
     "RESEARCH_PAPER": {"group": "FACULTY", "label": "Research Paper"},
     "PATENT": {"group": "FACULTY", "label": "Patent"},
     "GRANT_SANCTION": {"group": "FACULTY", "label": "Grant Sanction"},
+    "PROJECT_PROPOSAL": {"group": "FACULTY", "label": "Research Project Proposal"},
+    "GRANT_UTILIZATION": {"group": "FACULTY", "label": "Grant Utilization Statement"},
+    "SUPERVISION_REGISTER": {"group": "FACULTY", "label": "Supervision Register"},
+    "PHD_PROGRESS": {"group": "FACULTY", "label": "PhD Research Progress"},
     "OFFICIAL_NOTICE": {"group": "DEPARTMENT", "label": "Official Notice / Circular"},
+    "RECURRING_GRANT": {"group": "DEPARTMENT", "label": "Recurring Grant Allocation"},
     "INTERNSHIP": {"group": "STUDENT", "label": "Internship Certificate"},
     "SCHOLARSHIP": {"group": "STUDENT", "label": "Scholarship"},
     "BT_PROJECT": {"group": "STUDENT", "label": "B.Tech Project Report"},
+    "MBA_RECORD": {"group": "STUDENT", "label": "MBA Academic & Work Record"},
     "UFM": {"group": "DEPARTMENT", "label": "UFM / Disciplinary"},
     "UNKNOWN": {"group": "UNKNOWN", "label": "Unknown / Unclassified"},
 }
@@ -203,9 +208,8 @@ CATEGORY_RULES: dict[str, dict[str, Any]] = {
         "strong_phrases": [
             ("sanction order", 12.0),
             ("grant sanction", 12.0),
+            ("non-recurring capital grant sanction", 14.0),
             ("capital grant sanction", 12.0),
-            ("recurring grant allocation", 12.0),
-            ("grant utilization statement", 12.0),
             ("sanctioned amount", 11.0),
             ("funding agency", 10.0),
             ("release of grant", 10.0),
@@ -213,31 +217,26 @@ CATEGORY_RULES: dict[str, dict[str, Any]] = {
             ("sponsored research project", 9.0),
             ("financial sanction", 10.0),
             ("grant-in-aid", 10.0),
-            ("utilization certificate", 8.0),
-            ("grant reference", 9.0),
-            ("allocation id", 8.0),
+            ("grant reference", 7.0),
         ],
         "secondary_phrases": [
-            ("recurring", 3.0),
-            ("non-recurring", 3.5),
+            ("non-recurring", 4.0),
             ("equipment grant", 4.0),
-            ("consumables", 3.0),
-            ("expenditure", 3.5),
-            ("financial year", 3.0),
-            ("fellowship", 2.5),
+            ("one-time procurement", 4.0),
             ("installment", 3.0),
             ("duration of project", 4.0),
             ("co-investigator", 4.5),
             ("co-pi", 4.5),
+            ("procurement approval", 3.5),
         ],
         "regex_patterns": [
             (
                 "grant_ref",
                 re.compile(
-                    r"\b(?:(?:DST|SERB|AICTE|CSIR|DBT|DRDO|UGC|MEITY|ISRO)[/-][A-Z0-9/-]{3,25}|(?:GRT|REC)-\d{2,6})\b",
+                    r"\b(?:(?:DST|SERB|AICTE|CSIR|DBT|DRDO|UGC|MEITY|ISRO)[/-][A-Z0-9/-]{3,25}|GRT-\d{2,6})\b",
                     re.I,
                 ),
-                10.0,
+                9.0,
             ),
             (
                 "sanction_ref",
@@ -251,18 +250,175 @@ CATEGORY_RULES: dict[str, dict[str, Any]] = {
         "negative_signals": [
             (re.compile(r"\backnowledges?\s+(?:the\s+)?(?:financial\s+)?support\s+(?:from|of)\b", re.I), 6.0),
             (re.compile(r"\binternship\s+completion\s+certificate\b", re.I), 8.0),
+            (re.compile(r"\b(?:grant\s+utilization\s+statement|research\s+project\s+proposal|recurring\s+grant\s+allocation|official\s+correspondence|LTR-\d+)\b", re.I), 16.0),
         ],
         "strong_evidence_target": 20.0,
         "descriptions": [
             "A government or agency grant sanction order approving funding for a faculty research project.",
-            "An official financial sanction letter specifying sanctioned grant amount, funding agency, and principal investigator.",
-            "A sponsored research grant release order with grant reference number and budget breakdown.",
+            "A non-recurring capital grant sanction letter specifying sanctioned grant amount, equipment procurement, and principal investigator.",
+            "A sponsored research grant release order with grant reference number and financial conditions.",
+        ],
+    },
+    "PROJECT_PROPOSAL": {
+        "strong_phrases": [
+            ("research project proposal", 14.0),
+            ("project proposal", 12.0),
+            ("milestones", 7.0),
+            ("deliverables", 7.0),
+            ("objectives", 6.0),
+        ],
+        "secondary_phrases": [
+            ("budget", 4.5),
+            ("duration", 4.0),
+            ("months", 3.0),
+            ("prototype", 3.5),
+            ("project reference", 4.0),
+            ("grant reference", 3.5),
+        ],
+        "regex_patterns": [
+            ("proposal_duration", re.compile(r"\bDuration\s*[:\-]\s*\d+\s*months\b", re.I), 6.0),
+        ],
+        "negative_signals": [
+            (re.compile(r"\bsanction\s+order|non-recurring\s+capital\s+grant\b", re.I), 8.0),
+            (re.compile(r"\butilization\s+statement\b", re.I), 8.0),
+            (re.compile(r"\b(?:official\s+correspondence|LTR-\d+)\b", re.I), 14.0),
+        ],
+        "strong_evidence_target": 20.0,
+        "descriptions": [
+            "A faculty research project proposal outlining objectives, budget, duration, milestones, and deliverables.",
+            "A proposed research study submitted for funding with project reference and milestone timeline.",
+        ],
+    },
+    "GRANT_UTILIZATION": {
+        "strong_phrases": [
+            ("faculty grant utilization statement", 15.0),
+            ("grant utilization statement", 14.0),
+            ("utilization certificate", 12.0),
+            ("utilization", 7.0),
+            ("expenditure", 7.0),
+        ],
+        "secondary_phrases": [
+            ("remains unspent", 5.5),
+            ("balance", 4.0),
+            ("sanctioned amount", 3.5),
+            ("allocated to", 4.0),
+        ],
+        "regex_patterns": [],
+        "negative_signals": [
+            (re.compile(r"\bnon-recurring\s+capital\s+grant\s+sanction\b", re.I), 8.0),
+            (re.compile(r"\bresearch\s+project\s+proposal\b", re.I), 8.0),
+        ],
+        "strong_evidence_target": 20.0,
+        "descriptions": [
+            "A faculty grant utilization statement reporting sanctioned amount, expenditure incurred, and unspent balance.",
+            "A grant expenditure and utilization certificate detailing funds spent on prototype materials and testing.",
+        ],
+    },
+    "SUPERVISION_REGISTER": {
+        "strong_phrases": [
+            ("professor supervision register", 15.0),
+            ("supervision register", 14.0),
+            ("supervision record", 11.0),
+            ("btech scholar", 8.0),
+            ("mtech scholar", 8.0),
+            ("phd scholar", 8.0),
+        ],
+        "secondary_phrases": [
+            ("work packages", 4.5),
+            ("complementary work", 4.0),
+            ("progress review scheduled", 4.5),
+            ("three scholars", 4.5),
+        ],
+        "regex_patterns": [
+            ("multi_scholar", re.compile(r"\bSYN-MT-\d+\b", re.I), 6.0),
+        ],
+        "negative_signals": [],
+        "strong_evidence_target": 20.0,
+        "descriptions": [
+            "A professor supervision register listing BTech, MTech, and PhD scholars supervised under a faculty project.",
+            "A faculty advising log tracking student scholars, assigned work packages, and term review schedules.",
+        ],
+    },
+    "PHD_PROGRESS": {
+        "strong_phrases": [
+            ("phd research progress", 15.0),
+            ("research progress", 10.0),
+            ("review stage", 9.0),
+            ("progress seminar", 10.0),
+            ("scholar id", 8.0),
+        ],
+        "secondary_phrases": [
+            ("programme: phd", 5.5),
+            ("literature review", 4.0),
+            ("next phase", 4.5),
+            ("sensitivity analysis", 4.0),
+        ],
+        "regex_patterns": [
+            ("phd_scholar", re.compile(r"\bSYN-PHD-\d+\b", re.I), 9.0),
+        ],
+        "negative_signals": [
+            (re.compile(r"\bsupervision\s+register\b", re.I), 8.0),
+        ],
+        "strong_evidence_target": 20.0,
+        "descriptions": [
+            "A PhD research progress report tracking a doctoral scholar's progress seminar, literature review, and next research phase.",
+            "A doctoral progress evaluation form naming the PhD scholar ID, faculty guide, and review stage.",
+        ],
+    },
+    "MBA_RECORD": {
+        "strong_phrases": [
+            ("mba semester and work experience record", 16.0),
+            ("work experience record", 11.0),
+            ("tutorials and practicals", 9.0),
+            ("previous employer", 9.0),
+        ],
+        "secondary_phrases": [
+            ("operations management", 4.5),
+            ("business analytics", 4.5),
+            ("financial management", 4.5),
+            ("prior role involved", 4.5),
+            ("subjects", 3.5),
+        ],
+        "regex_patterns": [
+            ("mba_id", re.compile(r"\bSYN-MBA-\d+\b", re.I), 10.0),
+        ],
+        "negative_signals": [],
+        "strong_evidence_target": 20.0,
+        "descriptions": [
+            "An MBA student semester coursework and prior work experience record listing subjects, tutorials, and previous employer.",
+            "A management student academic record documenting semester subjects and industry experience.",
+        ],
+    },
+    "RECURRING_GRANT": {
+        "strong_phrases": [
+            ("recurring grant allocation", 15.0),
+            ("allocation id", 11.0),
+            ("annual laboratory consumables", 10.0),
+            ("financial year", 8.0),
+        ],
+        "secondary_phrases": [
+            ("calibration services", 4.5),
+            ("routine maintenance", 4.5),
+            ("periodic reporting", 4.0),
+            ("internal verification", 4.0),
+        ],
+        "regex_patterns": [
+            ("rec_id", re.compile(r"\bREC-\d{2,6}\b", re.I), 10.0),
+        ],
+        "negative_signals": [
+            (re.compile(r"\bnon-recurring\s+capital\s+grant\b", re.I), 10.0),
+            (re.compile(r"\bprincipal\s+investigator\b", re.I), 6.0),
+        ],
+        "strong_evidence_target": 20.0,
+        "descriptions": [
+            "A department recurring grant allocation for annual laboratory consumables, calibration, and routine maintenance.",
+            "An institutional recurring budget allocation notice specifying allocation ID, financial year, and amount.",
         ],
     },
     "OFFICIAL_NOTICE": {
         "strong_phrases": [
-            ("official notice", 11.0),
-            ("official correspondence", 11.0),
+            ("official notice", 12.0),
+            ("official correspondence", 14.0),
             ("office order", 11.0),
             ("circular", 10.0),
             ("notification", 9.0),
@@ -279,7 +435,8 @@ CATEGORY_RULES: dict[str, dict[str, Any]] = {
             ("letter reference", 4.5),
             ("recipient", 3.5),
             ("registrar", 4.0),
-            ("dean", 3.5),
+            ("dean", 4.5),
+            ("requests approval", 4.5),
             ("academic calendar", 3.5),
             ("timetable", 3.0),
             ("compliance", 3.0),
@@ -292,7 +449,7 @@ CATEGORY_RULES: dict[str, dict[str, Any]] = {
                     r"\b(?:(?:Circular|Notice|Office\s+Order|Memo|Letter)\s*(?:No\.?|Ref\.?|Reference)\s*[:\-]?\s*[A-Z0-9/.-]{4,28}|LTR-\d{2,6})\b",
                     re.I,
                 ),
-                9.0,
+                10.0,
             ),
         ],
         "negative_signals": [
@@ -302,8 +459,8 @@ CATEGORY_RULES: dict[str, dict[str, Any]] = {
         "strong_evidence_target": 18.0,
         "descriptions": [
             "An official university circular, office order, or departmental notice issued by administration.",
-            "A formal administrative notification addressed to faculty, staff, or students from the department office.",
-            "An institutional memorandum announcing schedules, policies, or academic instructions.",
+            "A formal administrative notification or official correspondence addressed to a dean or department office.",
+            "An institutional memorandum announcing schedules, policies, or approval requests.",
             "Official correspondence Letter reference Recipient Subject Body approval request.",
         ],
     },
@@ -1055,37 +1212,40 @@ def classify(pages: list[dict[str, Any]]) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 _ROLL_LABELED_RE = re.compile(
-    r"(?:Roll\s*(?:No\.?|Number)|Enrollment\s*(?:No\.?|Number)|Reg(?:istration)?\.?\s*(?:No\.?|Number)|PRN|USN|Student\s*ID|Scholar\s*ID|(?:BTech|MTech|PhD)\s+scholar)\s*[:\-]?\s*(?:[A-Z][A-Za-z.'-]+\s+[A-Z][A-Za-z.'-]+\s*\()?(SYN-[A-Z]+-(?:STU-)?\d+|[A-Z0-9][A-Z0-9/-]{4,18})",
+    r"(?:Roll[ \t]*(?:No\.?|Number)|Enrollment[ \t]*(?:No\.?|Number)|Reg(?:istration)?\.?[ \t]*(?:No\.?|Number)|PRN|USN|Student[ \t]*ID|Scholar[ \t]*ID|(?:BTech|MTech|PhD)[ \t]+scholar)[ \t]*[:\-|]?[ \t]*(?:[A-Z][A-Za-z.'-]+[ \t]+[A-Z][A-Za-z.'-]+[ \t]*\()?(SYN-[A-Z]+-(?:STU-)?\d+|[A-Z0-9][A-Z0-9/-]{4,18})",
     re.I,
 )
 _ROLL_INDIAN_RE = re.compile(r"\b(\d{2}[A-Z]{2,5}\d{2,4}|SYN-(?:BT|MT|PHD|MBA|CASE-STU)-\d{2,6})\b", re.I)
 _ROLL_NUMERIC_YEAR_RE = re.compile(r"\b(20\d{2}\d{3,6})\b")
 
 _STUDENT_NAME_LABEL_RE = re.compile(
-    r"(?:Student(?:'s)?\s*Name|Name\s+of\s+(?:the\s+)?Student|Student|Candidate\s*Name|Intern\s*Name|Scholar\s*Name|BTech\s+scholar|Submitted\s+by|This\s+is\s+to\s+certify\s+that)\s*[:\-]?\s*(?:Mr\.?|Ms\.?|Miss|Shri|Smt\.?)?\s*([A-Z][A-Za-z.'-]+(?:\s+[A-Z][A-Za-z.'-]+){0,3})",
+    r"(?:Student(?:'s)?[ \t]*Name|Name[ \t]+of[ \t]+(?:the[ \t]+)?Student|Student(?!\s*(?:ID|No\.?|Number|Roll)\b)|Candidate[ \t]*Name|Intern[ \t]*Name|Scholar[ \t]*Name|BTech[ \t]+scholar|Submitted[ \t]+by|This[ \t]+is[ \t]+to[ \t]+certify[ \t]+that)[ \t]*[:\-|]?[ \t]*(?:Mr\.?|Ms\.?|Miss|Shri|Smt\.?)?[ \t]*([A-Z][A-Za-z.'-]+(?:[ \t]+[A-Z][A-Za-z.'-]+){0,3})",
 )
 _FACULTY_LABEL_RE = re.compile(
-    r"(?:Principal\s+Investigator|Co-?PI|(?:Under\s+(?:the\s+)?)?(?:Supervision|Guidance)\s+of|Supervisor|Guided\s+by|Faculty\s+(?:Mentor|Advisor|Guide)|Faculty|Project\s+Guide|Inventor(?:s)?)\s*[:\-]?\s*((?:Prof\.?|Dr\.?|Mr\.?|Ms\.?)?\s*[A-Z][A-Za-z.'-]+(?:\s+[A-Z][A-Za-z.'-]+){0,3})(?:\s*\((FAC-\d+)\))?",
+    r"(?:Principal[ \t]+Investigator|Co-?PI|(?:Under[ \t]+(?:the[ \t]+)?)?(?:Supervision|Guidance)[ \t]+of|Supervisor|Guided[ \t]+by|Faculty[ \t]+(?:Mentor|Advisor|Guide)|Faculty|Project[ \t]+Guide|Inventor(?:s)?)[ \t]*[:\-|]?[ \t]*(?:\n[ \t]*)?((?:Prof\.?|Dr\.?|Mr\.?|Ms\.?)?[ \t]*[A-Z][A-Za-z.'-]+(?:[ \t]+[A-Z][A-Za-z.'-]+){0,3})(?:[ \t]*\((FAC-\d+)\))?",
     re.I,
+)
+_FACULTY_WITH_ID_RE = re.compile(
+    r"\b([A-Z][A-Za-z.'-]+(?:[ \t]+[A-Z][A-Za-z.'-]+){1,3})[ \t]*\((FAC-\d{2,6})\)"
 )
 _FACULTY_ID_RE = re.compile(r"\b(FAC-\d{2,6})\b", re.I)
 _PROJECT_REF_RE = re.compile(
-    r"(?:Project\s*(?:Reference|Ref\.?|ID)\s*[:\-]?\s*)\b(PRJ-\d{2,6})\b",
+    r"(?:Project[ \t]*(?:Reference|Ref\.?|ID)[ \t]*[:\-|]?[ \t]*)\b(PRJ-\d{2,6})\b",
     re.I,
 )
 _DOC_REF_RE = re.compile(
-    r"(?:Document\s*(?:Reference|Ref\.?|ID)\s*[:\-]?\s*)\b(DOC-\d{2}-\d{2})\b",
+    r"(?:Document[ \t]*(?:Reference|Ref\.?|ID)[ \t]*[:\-|]?[ \t]*)\b(DOC-\d{2}-\d{2})\b",
     re.I,
 )
-_JOURNAL_RE = re.compile(r"(?:^|\n)\s*Journal\s*[:\-]?\s*([^\n]{3,90})", re.I)
-_VOL_ISSUE_RE = re.compile(r"Volume\s*/\s*issue\s*[:\-]?\s*(\d+)\s*/\s*(\d+)", re.I)
-_DEPARTMENT_RE = re.compile(r"\b(Department\s+of\s+[A-Z][A-Za-z&.,' -]{3,65})", re.I)
+_JOURNAL_RE = re.compile(r"(?:^|\n)[ \t]*Journal[ \t]*[:\-|]?[ \t]*([^\n]{3,90})", re.I)
+_VOL_ISSUE_RE = re.compile(r"Volume[ \t]*/[ \t]*issue[ \t]*[:\-|]?[ \t]*(\d+)[ \t]*/[ \t]*(\d+)", re.I)
+_DEPARTMENT_RE = re.compile(r"\b(Department[ \t]+of[ \t]+[A-Z][A-Za-z&.,' -]{3,65})", re.I)
 _ABSTRACT_RE = re.compile(
-    r"(?:^|\n)\s*(?:Presentation\s+)?Abstract\s*\n+([^\n]{15,500})",
+    r"(?:^|\n)[ \t]*(?:Presentation[ \t]+)?Abstract[ \t]*\n+([^\n]{15,500})",
     re.I,
 )
 _HONORIFIC_FACULTY_RE = re.compile(
-    r"\b((?:Prof\.?|Dr\.)\s*[A-Z][A-Za-z.'-]+(?:\s+[A-Z][A-Za-z.'-]+){0,3})\b"
+    r"\b((?:Prof\.?|Dr\.)[ \t]*[A-Z][A-Za-z.'-]+(?:[ \t]+[A-Z][A-Za-z.'-]+){0,3})\b"
 )
 
 _DATE_LABELED_RE = re.compile(
@@ -1121,7 +1281,7 @@ _PATENT_REF_RE = re.compile(
 )
 _DOI_RE = re.compile(r"\b(10\.\d{4,9}/[-._;()/:A-Za-z0-9]+)\b", re.I)
 _GENERAL_REF_RE = re.compile(
-    r"(?:Circular\s*No\.?|Notice\s*No\.?|Office\s*Order\s*No\.?|Memo\s*No\.?|Case\s*(?:No\.?|ID)|Proceedings\s*ID|Letter\s*Reference|Reference\s*No\.?|Ref\.?\s*No\.?)\s*[:\-]?\s*([A-Z0-9][A-Z0-9/.-]{3,28})",
+    r"(?:(?:Circular|Notice|Office\s*Order|Memo)\s*No\.?|Case\s*(?:No\.?|ID)|Proceedings\s*ID|Letter\s*Reference|Reference\s*No\.?|Ref\.?\s*No\.?)[ \t]*[:\-|]?[ \t]*([A-Z0-9][A-Z0-9/.-]{3,28})|\b(LTR-\d{2,6}|SYN-CONF-\d{2,6})\b",
     re.I,
 )
 
@@ -1145,6 +1305,7 @@ _NAME_STOPWORDS = {
     "institute",
     "college",
     "sanction",
+    "sanctioned",
     "order",
     "report",
     "project",
@@ -1161,6 +1322,25 @@ _NAME_STOPWORDS = {
     "date",
     "dated",
     "subject",
+    "amount",
+    "expenditure",
+    "budget",
+    "duration",
+    "programme",
+    "company",
+    "supervisor",
+    "purpose",
+    "eligibility",
+    "decision",
+    "status",
+    "reference",
+    "allocation",
+    "id",
+    "syn",
+    "mba",
+    "phd",
+    "bt",
+    "mt",
     "february",
     "august",
     "january",
@@ -1395,6 +1575,18 @@ def extract_metadata(
                     }
                 )
 
+        for m in _FACULTY_WITH_ID_RE.finditer(raw_text):
+            name = _clean_person_name(m.group(1))
+            if name and not any(c["value"] == name for c in student_cands):
+                faculty_cands.append(
+                    {
+                        "value": name,
+                        "confidence": 0.90,
+                        "page_number": page_num,
+                        "text": _bound_excerpt(raw_text, m.start(), m.end()),
+                    }
+                )
+
         for m in _HONORIFIC_FACULTY_RE.finditer(raw_text):
             name = _clean_person_name(m.group(1))
             if name:
@@ -1569,19 +1761,25 @@ def extract_metadata(
             ("REF", _GENERAL_REF_RE, 0.90),
         ):
             for m in pat.finditer(raw_text):
-                val = re.sub(r"\s+", "", m.group(1).strip().rstrip(".,;)"))
+                raw_val = next((g for g in m.groups() if g), None)
+                if not raw_val:
+                    continue
+                val = re.sub(r"\s+", "", raw_val.strip().rstrip(".,;)"))
                 if len(val) < 4:
                     continue
                 cat_boost = 0.02 if (
-                    (category == "GRANT_SANCTION" and ns == "GRANT")
+                    (category in ("GRANT_SANCTION", "GRANT_UTILIZATION", "PROJECT_PROPOSAL", "RECURRING_GRANT") and ns == "GRANT")
                     or (category == "PATENT" and ns == "PATENT")
                     or (category == "RESEARCH_PAPER" and ns == "DOI")
+                    or (category == "OFFICIAL_NOTICE" and val.upper().startswith("LTR-"))
                 ) else 0.0
+                # Discount incidental grant refs inside official correspondence
+                cat_penalty = -0.08 if (category == "OFFICIAL_NOTICE" and ns == "GRANT") else 0.0
                 ref_cands.append(
                     {
                         "value": val,
                         "namespace": ns,
-                        "confidence": min(0.99, conf + cat_boost),
+                        "confidence": max(0.50, min(0.99, conf + cat_boost + cat_penalty)),
                         "page_number": page_num,
                         "text": _bound_excerpt(raw_text, m.start(), m.end()),
                     }
@@ -1660,7 +1858,7 @@ def extract_metadata(
         best_title = max(title_cands, key=lambda c: c["confidence"])
         metadata["project_title"] = best_title["value"]
         field_evidence["project_title"] = best_title
-    elif category in ("BT_PROJECT", "RESEARCH_PAPER", "PATENT"):
+    elif category in ("BT_PROJECT", "RESEARCH_PAPER", "PATENT", "PROJECT_PROPOSAL", "PHD_PROGRESS", "OFFICIAL_NOTICE"):
         # Fallback: first non-boilerplate substantive line on page 1
         p1_lines = [
             re.sub(r"\s+", " ", ln).strip()
@@ -1757,9 +1955,9 @@ def extract_metadata(
         }
 
     # 9. Category-specific mandatory field review checks
-    if category in ("INTERNSHIP", "SCHOLARSHIP", "BT_PROJECT") and not metadata["student_roll"]:
+    if category in ("INTERNSHIP", "SCHOLARSHIP", "BT_PROJECT", "MBA_RECORD") and not metadata["student_roll"]:
         review_reasons.append("MISSING_STUDENT_ROLL")
-    if category == "GRANT_SANCTION" and not metadata["reference_number"] and not metadata["amount"]:
+    if category in ("GRANT_SANCTION", "GRANT_UTILIZATION", "RECURRING_GRANT") and not metadata["reference_number"] and not metadata["amount"]:
         review_reasons.append("MISSING_GRANT_DETAILS")
 
     return metadata, field_evidence, review_reasons
@@ -1845,7 +2043,7 @@ def detect_sensitivity(
         # Fail closed when pages are unreadable or degraded
         sensitivity = "UNKNOWN"
         review_reasons.append("SENSITIVITY_UNKNOWN")
-    elif has_restricted or (metadata and (metadata.get("student_roll") or metadata.get("student_name"))) or top_cat in ("INTERNSHIP", "SCHOLARSHIP", "BT_PROJECT"):
+    elif has_restricted or (metadata and (metadata.get("student_roll") or metadata.get("student_name"))) or top_cat in ("INTERNSHIP", "SCHOLARSHIP", "BT_PROJECT", "MBA_RECORD"):
         sensitivity = "RESTRICTED"
     elif has_public and top_cat in ("RESEARCH_PAPER", "PATENT", "OFFICIAL_NOTICE"):
         sensitivity = "PUBLIC"
@@ -2012,7 +2210,17 @@ def extract_entities(
     # Project entity (preserve PRJ-XXX namespace if present)
     proj_title = metadata.get("project_title")
     proj_ref = metadata.get("project_reference")
-    if (proj_title or proj_ref) and category in ("GRANT_SANCTION", "BT_PROJECT", "PATENT", "RESEARCH_PAPER", "UNKNOWN"):
+    if (proj_title or proj_ref) and category in (
+        "GRANT_SANCTION",
+        "GRANT_UTILIZATION",
+        "PROJECT_PROPOSAL",
+        "SUPERVISION_REGISTER",
+        "PHD_PROGRESS",
+        "BT_PROJECT",
+        "PATENT",
+        "RESEARCH_PAPER",
+        "UNKNOWN",
+    ):
         ev_proj = field_evidence.get("project_title") or field_evidence.get("project_reference") or {}
         _add_mention(
             entity_type="PROJECT",
@@ -2027,7 +2235,10 @@ def extract_entities(
     # Category-specific primary document entities (GRANT, PATENT, PAPER)
     ref_num = metadata.get("reference_number")
     ev_ref = field_evidence.get("reference_number") or {}
-    if category == "GRANT_SANCTION" and ref_num:
+    if (
+        (category == "GRANT_SANCTION" and ref_num)
+        or (category in ("GRANT_UTILIZATION", "PROJECT_PROPOSAL", "RECURRING_GRANT") and ref_num and ev_ref.get("namespace") == "GRANT")
+    ):
         _add_mention(
             entity_type="GRANT",
             canonical_name=f"Grant {ref_num}",
@@ -2458,10 +2669,17 @@ def _to_json_safe(obj: Any) -> Any:
     return str(obj)
 
 
+_UUID_STEM_RE = re.compile(
+    r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+    re.I,
+)
+
+
 def _derive_title(
     path: str | Path,
     classification: dict[str, Any],
     metadata: dict[str, Any],
+    pages: list[dict[str, Any]] | None = None,
 ) -> str:
     """Choose a clean human-readable document title without inventing personal metadata."""
     if metadata.get("project_title"):
@@ -2473,7 +2691,31 @@ def _derive_title(
         return f"{cat_label} - {metadata['organization']}"[:160]
     if classification["category"] != "UNKNOWN":
         return cat_label
-    return Path(path).stem[:120] or "Untitled Document"
+    if metadata.get("document_reference"):
+        return f"Document ({metadata['document_reference']})"[:160]
+    if pages:
+        for ln in (pages[0].get("text") or "").splitlines():
+            clean_ln = re.sub(r"\s+", " ", ln).strip()
+            low = clean_ln.casefold()
+            if (
+                8 <= len(clean_ln) <= 140
+                and not any(
+                    bad in low
+                    for bad in (
+                        "synthetic sample",
+                        "not an official record",
+                        "meridian institute",
+                        "department of",
+                        "fictional data",
+                    )
+                )
+                and sum(1 for c in clean_ln if c.isalpha()) >= 6
+            ):
+                return clean_ln[:140]
+    stem = Path(path).stem[:120]
+    if stem and not _UUID_STEM_RE.fullmatch(stem):
+        return stem
+    return "Untitled Document"
 
 
 def assemble_result(
@@ -2548,7 +2790,7 @@ def assemble_result(
         "sensitivity_flags": list(sensitivity_info["sensitivity_flags"]),
         "status": status,
         "review_reasons": reasons,
-        "title": _derive_title(path, classification, metadata),
+        "title": _derive_title(path, classification, metadata, pages),
         "metadata": metadata,
         "field_evidence": field_evidence,
         "pages": clean_pages,

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { ChevronRight, CloudUpload, FileImage, FileText, LockKeyhole, RotateCcw, ShieldCheck, Sparkles, X } from 'lucide-react'
 import { ChevronRight, CloudUpload, FileImage, FileText, RotateCcw, Sparkles, X } from 'lucide-react'
 import { api, ApiError } from './api'
 
@@ -181,27 +182,28 @@ export default function UploadLab({ token, onNotice, onBrowseArchive, onOpenDocu
 
   return <>
     <div className="page-heading compact">
+      <div><div className="eyebrow">DOCUMENT PROCESSING</div><h1>Upload lab</h1><p>Bring documents in. Follow each file from intake through scanning, categorization, and indexing.</p></div>
       <div><div className="eyebrow">DOCUMENT PROCESSING</div><h1>Upload lab</h1><p>Upload and track documents through automated extraction, categorization, and archive indexing.</p></div>
     </div>
     <div className="upload-layout">
       <section className="panel upload-left">
         <div className="section-title"><div><h2>New batch</h2><p>PDF, PNG, JPG, TIFF or WEBP · 25 MB each</p></div></div>
-        <input ref={fileInput} className="visually-hidden" type="file" multiple accept=".pdf,.png,.jpg,.jpeg,.tif,.tiff,.webp" onChange={e => { if (e.target.files) addFiles(e.target.files); e.target.value = '' }}/>
+        <input ref={fileInput} className="visually-hidden" type="file" multiple accept=".pdf,.png,.jpg,.jpeg,.tif,.tiff,.webp" onChange={e => { if (e.target.files) addFiles(e.target.files); e.target.value = '' }} />
         <div className={`dropzone ${dragging ? 'dragging' : ''}`} onDragOver={e => { e.preventDefault(); setDragging(true) }} onDragLeave={() => setDragging(false)} onDrop={e => { e.preventDefault(); setDragging(false); if (e.dataTransfer.files) addFiles(e.dataTransfer.files) }}>
-          <span className="dropzone-icon"><CloudUpload size={26} strokeWidth={1.7}/></span>
+          <span className="dropzone-icon"><CloudUpload size={26} strokeWidth={1.7} /></span>
           <strong>Drop your files here</strong>
           <p>or choose documents from your device</p>
           <button className="secondary-button" onClick={() => fileInput.current?.click()}>Browse files</button>
         </div>
         <label className="checkbox-inline" style={{ marginTop: 14 }}>
-          <input type="checkbox" checked={allowDuplicate} onChange={e => setAllowDuplicate(e.target.checked)}/>
+          <input type="checkbox" checked={allowDuplicate} onChange={e => setAllowDuplicate(e.target.checked)} />
           <span>Allow duplicate content uploads</span>
         </label>
         <div className="manifest-head"><strong>Batch manifest</strong><span>{staged.length} files</span></div>
         <div className="manifest">
           {staged.length ? staged.map(item => (
             <div className="manifest-item" key={item.id}>
-              <span className="file-icon">{/\.(png|jpe?g|webp|tiff?)$/i.test(item.file.name) ? <FileImage size={20}/> : <FileText size={20}/>}</span>
+              <span className="file-icon">{/\.(png|jpe?g|webp|tiff?)$/i.test(item.file.name) ? <FileImage size={20} /> : <FileText size={20} />}</span>
               <span className="manifest-name">
                 <strong title={item.file.name}>{item.file.name}</strong>
                 <small>{formatBytes(item.file.size)} · {stageLabel(item)}</small>
@@ -210,46 +212,48 @@ export default function UploadLab({ token, onNotice, onBrowseArchive, onOpenDocu
                 <button className="text-button" onClick={() => onOpenDocument(item.documentId!)}>Open</button>
               )}
               {item.stage === 'failed' && item.jobId && (
-                <button className="small-icon" aria-label={`Retry ${item.file.name}`} title="Retry processing job" onClick={() => void handleRetryJob(item)}><RotateCcw size={16}/></button>
+                <button className="small-icon" aria-label={`Retry ${item.file.name}`} title="Retry processing job" onClick={() => void handleRetryJob(item)}><RotateCcw size={16} /></button>
               )}
               {(item.stage === 'staged' || item.stage === 'failed') ? (
-                <button className="small-icon" aria-label={`Remove ${item.file.name}`} onClick={() => setStaged(current => current.filter(x => x.id !== item.id))}><X size={17}/></button>
+                <button className="small-icon" aria-label={`Remove ${item.file.name}`} onClick={() => setStaged(current => current.filter(x => x.id !== item.id))}><X size={17} /></button>
               ) : (
-                <span className={`status-dot ${item.stage === 'processing' ? 'uploading' : item.stage}`}/>
+                <span className={`status-dot ${item.stage === 'processing' ? 'uploading' : item.stage}`} />
               )}
             </div>
           )) : <div className="empty-manifest">Selected files will appear here.</div>}
         </div>
         <button className="primary-button dump-button" disabled={!staged.some(x => x.stage === 'staged' || (x.stage === 'failed' && !x.jobId)) || busy} onClick={() => void dumpDocuments()}>
-          <CloudUpload size={18}/> {busy ? 'Uploading batch…' : `Upload ${readyToSubmitCount} document${readyToSubmitCount === 1 ? '' : 's'}`}
+          <CloudUpload size={18} /> {busy ? 'Uploading batch…' : `Upload ${readyToSubmitCount} document${readyToSubmitCount === 1 ? '' : 's'}`}
         </button>
       </section>
       <section className="panel funnel-panel">
         <div className="funnel-head"><div><span className="eyebrow">LIVE WORKSPACE</span><h2>Processing flow</h2></div><span className="scene-mode">{processingCount ? 'Processing' : 'Ready'}</span></div>
         <div className="flow-stage">
-          <div className="flow-dots"><span/><span/><span/><span/><span/></div>
-          {(busy || processingCount > 0) && staged.filter(x => x.stage === 'intake' || x.stage === 'processing').slice(0, 3).map((item, index) => <span className="flying-document" style={{ animationDelay: `${index * 110}ms` }} key={item.id}><FileText size={16}/></span>)}
-          <div className="flow-step step-staged"><span className="step-icon"><FileText size={20}/></span><span><strong>Staged documents</strong><small>{readyToSubmitCount} ready</small></span></div>
-          <div className="flow-line"/>
-          <div className={`intake-vessel ${busy || processingCount > 0 ? 'active' : ''}`}><div className="vessel-mouth"/><div className="vessel-body"><span className="vessel-ring ring-one"/><span className="vessel-ring ring-two"/><span className="vessel-core">{busy || processingCount > 0 ? <span className="processing-pulse"/> : <CloudUpload size={28} strokeWidth={1.3}/>}</span></div><div className="vessel-neck"/></div>
-          <div className="flow-line short"/>
-          <div className="flow-step step-intake"><span className="step-icon"><Sparkles size={20}/></span><span><strong>Intake & processing</strong><small>{processingCount} running · {completedCount} finished</small></span></div>
-          <div className="branch-lines"><span/><span/><span/></div>
+          <div className="flow-dots"><span /><span /><span /><span /><span /></div>
+          {(busy || processingCount > 0) && staged.filter(x => x.stage === 'intake' || x.stage === 'processing').slice(0, 3).map((item, index) => <span className="flying-document" style={{ animationDelay: `${index * 110}ms` }} key={item.id}><FileText size={16} /></span>)}
+          <div className="flow-step step-staged"><span className="step-icon"><FileText size={20} /></span><span><strong>Staged documents</strong><small>{readyToSubmitCount} ready</small></span></div>
+          <div className="flow-line" />
+          <div className={`intake-vessel ${busy || processingCount > 0 ? 'active' : ''}`}><div className="vessel-mouth" /><div className="vessel-body"><span className="vessel-ring ring-one" /><span className="vessel-ring ring-two" /><span className="vessel-core">{busy || processingCount > 0 ? <span className="processing-pulse" /> : <CloudUpload size={28} strokeWidth={1.3} />}</span></div><div className="vessel-neck" /></div>
+          <div className="flow-line short" />
+          <div className="flow-step step-intake"><span className="step-icon"><Sparkles size={20} /></span><span><strong>Intake & processing</strong><small>{processingCount} running · {completedCount} finished</small></span></div>
+          <div className="branch-lines"><span /><span /><span /></div>
           <div className="destination-grid"><div><span className="destination-symbol rose">F</span><strong>Faculty</strong><small>Verified results</small></div><div><span className="destination-symbol olive">D</span><strong>Department</strong><small>Verified results</small></div><div><span className="destination-symbol blue">S</span><strong>Students</strong><small>Verified results</small></div></div>
         </div>
+        <div className="flow-foot"><LockKeyhole size={16} /><span>Files are routed automatically once text extraction and categorization complete.</span></div>
       </section>
       <section className="panel upload-right">
         <div className="section-title"><div><h2>Batch status</h2><p>Current upload progress.</p></div></div>
         <div className="batch-status-list">
-          <StatusRow label="Ready to upload" count={readyToSubmitCount} tone="neutral"/>
-          <StatusRow label="Processing" count={processingCount} tone="blue"/>
-          <StatusRow label="Completed" count={completedCount} tone="green"/>
-          <StatusRow label="Action required" count={failedCount} tone="amber"/>
+          <StatusRow label="Ready to upload" count={readyToSubmitCount} tone="neutral" />
+          <StatusRow label="Processing" count={processingCount} tone="blue" />
+          <StatusRow label="Completed" count={completedCount} tone="green" />
+          <StatusRow label="Action required" count={failedCount} tone="amber" />
         </div>
-        <button className="text-button inspector-link" onClick={onBrowseArchive}>Browse archive <ChevronRight size={16}/></button>
+        <div className="inspector-note"><span><ShieldCheck size={19} /></span><strong>Automatic processing</strong><p>Uploaded files are scanned, categorized, and queued for review if any details need verification.</p></div>
+        <button className="text-button inspector-link" onClick={onBrowseArchive}>Browse archive <ChevronRight size={16} /></button>
       </section>
     </div>
   </>
 }
 
-function StatusRow({ label, count, tone }: { label: string; count: number; tone: string }) { return <div className="status-row"><span className={`status-indicator ${tone}`}/><span>{label}</span><strong>{count}</strong></div> }
+function StatusRow({ label, count, tone }: { label: string; count: number; tone: string }) { return <div className="status-row"><span className={`status-indicator ${tone}`} /><span>{label}</span><strong>{count}</strong></div> }

@@ -471,6 +471,33 @@ def _rotate_90_steps(image: np.ndarray, clockwise_deg: int) -> np.ndarray:
     return image
 
 
+def _remove_table_lines(gray: np.ndarray) -> np.ndarray | None:
+    """Suppress light-gray horizontal/vertical table borders without erasing dark text strokes.
+
+    Returns a cleaned grayscale image if long table borders were detected, else None.
+    """
+    h, w = gray.shape[:2]
+    if h < 200 or w < 200:
+        return None
+
+    _, inv = cv2.threshold(gray, 226, 255, cv2.THRESH_BINARY_INV)
+    h_len = max(100, w // 14)
+    v_len = max(65, h // 25)
+    h_kern = cv2.getStructuringElement(cv2.MORPH_RECT, (h_len, 1))
+    v_kern = cv2.getStructuringElement(cv2.MORPH_RECT, (1, v_len))
+    h_lines = cv2.morphologyEx(inv, cv2.MORPH_OPEN, h_kern)
+    v_lines = cv2.morphologyEx(inv, cv2.MORPH_OPEN, v_kern)
+    line_mask = cv2.bitwise_or(h_lines, v_lines)
+
+    if int(np.count_nonzero(line_mask)) < 250:
+        return None
+
+    # Only whiten light/mid-gray border pixels so intersecting dark glyph strokes stay intact
+    cleaned = gray.copy()
+    cleaned[(line_mask > 0) & (gray >= 115)] = 255
+    return cleaned
+
+
 def ocr_rgb_image(
     rgb_image: np.ndarray,
     *,
@@ -478,13 +505,24 @@ def ocr_rgb_image(
     page_timeout: float = DEFAULT_PAGE_TIMEOUT_SECONDS,
     max_pixels: int = DEFAULT_MAX_IMAGE_PIXELS,
 ) -> tuple[str, float]:
-    """Run OCR on an RGB numpy array with difficult-page fallback."""
+    """Run OCR on an RGB numpy array with table-border cleanup and difficult-page fallback."""
     _configure_tesseract()
     gray, _ = preprocess_for_ocr(rgb_image, max_pixels=max_pixels, compute_binary=False)
 
     # Primary fast pass with standard PSM 3
     best_text, best_conf = _run_tesseract_data(gray, lang=lang, psm=3, timeout=page_timeout)
     best_quality = evaluate_text_quality(best_text)
+
+    # If the page has light-gray table gridlines, PSM 3 can skip cells inside bordered tables.
+    table_cleaned = _remove_table_lines(gray)
+    if table_cleaned is not None:
+        for psm in (3, 6, 11):
+            cand_text, cand_conf = _run_tesseract_data(
+                table_cleaned, lang=lang, psm=psm, timeout=page_timeout
+            )
+            cand_q = evaluate_text_quality(cand_text)
+            if _is_better_ocr(cand_text, cand_conf, cand_q, best_text, best_conf, best_quality):
+                best_text, best_conf, best_quality = cand_text, cand_conf, cand_q
 
     is_difficult = (
         best_conf < DIFFICULT_PAGE_CONF_THRESHOLD
@@ -493,8 +531,9 @@ def ocr_rgb_image(
     if not is_difficult:
         return best_text, best_conf
 
+    base_gray = table_cleaned if table_cleaned is not None else gray
     binary = cv2.adaptiveThreshold(
-        gray,
+        base_gray,
         255,
         cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
         cv2.THRESH_BINARY,
@@ -503,9 +542,9 @@ def ocr_rgb_image(
     )
 
     # Difficult page: check orientation via OSD first
-    osd_rot = _detect_osd_rotation(gray, timeout=page_timeout)
+    osd_rot = _detect_osd_rotation(base_gray, timeout=page_timeout)
     if osd_rot:
-        rot_gray = _rotate_90_steps(gray, osd_rot)
+        rot_gray = _rotate_90_steps(base_gray, osd_rot)
         rot_bin = _rotate_90_steps(binary, osd_rot)
         cand_text, cand_conf = _run_tesseract_data(
             rot_gray, lang=lang, psm=3, timeout=page_timeout
@@ -513,12 +552,12 @@ def ocr_rgb_image(
         cand_q = evaluate_text_quality(cand_text)
         if _is_better_ocr(cand_text, cand_conf, cand_q, best_text, best_conf, best_quality):
             best_text, best_conf, best_quality = cand_text, cand_conf, cand_q
-            gray, binary = rot_gray, rot_bin
+            base_gray, binary = rot_gray, rot_bin
 
     # Try adaptive-thresholded image and sparse segmentation modes (PSM 6, PSM 11)
     candidates: list[tuple[np.ndarray, int]] = [
         (binary, 3),
-        (gray, 6),
+        (base_gray, 6),
         (binary, 11),
     ]
     for img_variant, psm in candidates:
@@ -536,7 +575,7 @@ def ocr_rgb_image(
         for deg in (90, 180, 270):
             if deg == osd_rot:
                 continue
-            rot_gray = _rotate_90_steps(gray, deg)
+            rot_gray = _rotate_90_steps(base_gray, deg)
             cand_text, cand_conf = _run_tesseract_data(
                 rot_gray, lang=lang, psm=6, timeout=page_timeout
             )
@@ -555,7 +594,7 @@ def _is_better_ocr(
     best_conf: float,
     best_q: dict[str, Any],
 ) -> bool:
-    """Compare two OCR results using combined text quality, confidence, and length."""
+    """Compare two OCR results using combined text quality, confidence, and recovered text volume."""
     cand_chars = cand_q["non_ws_chars"]
     best_chars = best_q["non_ws_chars"]
     if cand_chars == 0:
@@ -563,8 +602,18 @@ def _is_better_ocr(
     if best_chars == 0:
         return True
 
-    cand_score = 0.50 * cand_conf + 0.35 * cand_q["score"] + 0.15 * min(1.0, cand_chars / 200.0)
-    best_score = 0.50 * best_conf + 0.35 * best_q["score"] + 0.15 * min(1.0, best_chars / 200.0)
+    # Prefer candidates that recover substantially more readable text (e.g. bordered tables)
+    # without sacrificing confidence into garbage.
+    cand_score = (
+        0.35 * cand_conf
+        + 0.25 * cand_q["score"]
+        + 0.40 * min(1.0, cand_chars / 750.0)
+    )
+    best_score = (
+        0.35 * best_conf
+        + 0.25 * best_q["score"]
+        + 0.40 * min(1.0, best_chars / 750.0)
+    )
     return cand_score > best_score
 
 

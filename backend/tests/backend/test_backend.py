@@ -1343,3 +1343,118 @@ def test_faculty_viewer_rbac_validation_guards_and_audit_csv(env_setup, monkeypa
     audit_csv = client.get("/api/audit/export", headers=_auth_header(admin_tok))
     assert audit_csv.status_code == 200
     assert "METADATA_UPDATED" in audit_csv.text
+
+
+def test_student_identity_verification_page_image_and_highlighted_dates(env_setup, monkeypatch):
+    client: TestClient = env_setup["client"]
+    factory = env_setup["factory"]
+    auth_mod.signup_limiter.reset()
+    admin_tok = _login(client, "admin", "AdminDemo!2025")["access_token"]
+
+    # Self-registered student starts unverified (identity_verified=False)
+    signup_resp = client.post(
+        "/api/auth/signup",
+        json={
+            "username": "stu_verify_test",
+            "password": "StrongPassword!1",
+            "display_name": "Aarav Mehta",
+            "portal": "STUDENT",
+            "roll_number": "SYN-BT-055",
+        },
+    )
+    assert signup_resp.status_code == 201
+    stu_data = signup_resp.json()
+    assert stu_data["user"]["identity_verified"] is False
+    stu_tok = stu_data["access_token"]
+    stu_id = stu_data["user"]["id"]
+
+    def intern_stub(path: str, progress, candidates):
+        return {
+            "category": "INTERNSHIP",
+            "group": "STUDENT",
+            "classification_score": 0.94,
+            "category_scores": {"INTERNSHIP": 0.94},
+            "sensitivity": "RESTRICTED",
+            "sensitivity_flags": [],
+            "status": "READY",
+            "review_reasons": [],
+            "title": "Internship Certificate - Aster Forge Labs",
+            "metadata": {"student_roll": "SYN-BT-055", "document_date": "2024-09-01"},
+            "pages": [{"page_number": 1, "text": "Industrial internship completion record Date: 2024-09-01 Student: Aarav Mehta (SYN-BT-055)", "ocr_confidence": 0.93, "method": "OCR"}],
+            "embeddings": [],
+            "entities": [],
+            "relationships": [],
+        }
+
+    monkeypatch.setattr(intelligence, "process_document", intern_stub, raising=False)
+    up = client.post(
+        "/api/documents/upload",
+        headers=_auth_header(admin_tok),
+        files=[("files", ("intern_png.png", _make_png_bytes(), "image/png"))],
+    )
+    assert up.status_code == 202
+    doc_id = up.json()["items"][0]["document_id"]
+    assert worker_mod.process_once(factory) is True
+
+    # Replace stored fake PNG bytes with a real valid 10x10 PNG so page/image endpoint can decode it
+    from PIL import Image
+    import io as _io
+    buf = _io.BytesIO()
+    Image.new("RGB", (40, 40), (245, 248, 245)).save(buf, format="PNG")
+    with factory() as s:
+        ver = s.scalar(sa.select(db_mod.DocumentVersion).where(db_mod.DocumentVersion.document_id == uuid.UUID(doc_id)))
+        assert ver is not None
+        Path(env_setup["storage_dir"] / ver.storage_path).write_bytes(buf.getvalue())
+
+    doc = client.get(f"/api/documents/{doc_id}", headers=_auth_header(admin_tok)).json()
+    rev = client.post(
+        f"/api/documents/{doc_id}/review",
+        headers=_auth_header(admin_tok),
+        json={"expected_updated_at": doc["updated_at"], "reason": "Approve internship", "student_visible": True},
+    )
+    assert rev.status_code == 200
+
+    # Even with student_visible=True, unverified self-signup student sees 0 real records!
+    assert client.get("/api/documents", headers=_auth_header(stu_tok)).json()["total"] == 0
+    assert client.get(f"/api/documents/{doc_id}", headers=_auth_header(stu_tok)).status_code == 404
+    assert client.get(f"/api/documents/{doc_id}/pages/1/image", headers=_auth_header(stu_tok)).status_code == 404
+    csv_unverified = client.get("/api/search/export", headers=_auth_header(stu_tok))
+    assert len(list(csv.reader(io.StringIO(csv_unverified.text)))) == 1
+
+    # Admin verifies student identity -> real records become available
+    verify_resp = client.patch(
+        f"/api/users/{stu_id}",
+        headers=_auth_header(admin_tok),
+        json={"identity_verified": True},
+    )
+    assert verify_resp.status_code == 200
+    assert verify_resp.json()["identity_verified"] is True
+
+    assert client.get("/api/documents", headers=_auth_header(stu_tok)).json()["total"] == 1
+    img_resp = client.get(f"/api/documents/{doc_id}/pages/1/image", headers=_auth_header(stu_tok))
+    assert img_resp.status_code == 200
+    assert img_resp.headers["content-type"].startswith("image/png")
+    assert img_resp.content.startswith(b"\x89PNG\r\n\x1a\n")
+
+    # Highlighted date search across DD/MM/YYYY and Month YYYY formats
+    dmy_search = client.get("/api/search?q=01/09/2024", headers=_auth_header(admin_tok)).json()
+    assert dmy_search["total"] == 1
+    assert "[[MATCH]]" in (dmy_search["items"][0]["snippet"] or "")
+
+    mon_search = client.get("/api/search?q=September+2024", headers=_auth_header(admin_tok)).json()
+    assert mon_search["total"] == 1
+    assert "[[MATCH]]" in (mon_search["items"][0]["snippet"] or "")
+
+    # Admin permanent delete preserves title/filename/reason in audit record
+    del_resp = client.request(
+        "DELETE",
+        f"/api/documents/{doc_id}",
+        headers=_auth_header(admin_tok),
+        json={"confirm": True, "reason": "Demo cleanup check"},
+    )
+    assert del_resp.status_code == 200
+    del_audit = client.get(f"/api/audit?action=DOCUMENT_DELETED&document_id={doc_id}", headers=_auth_header(admin_tok)).json()
+    assert del_audit["total"] == 1
+    assert del_audit["items"][0]["details"]["reason"] == "Demo cleanup check"
+    assert del_audit["items"][0]["details"]["title"] == "Internship Certificate - Aster Forge Labs"
+    assert del_audit["items"][0]["details"]["filename"] == "intern_png.png"

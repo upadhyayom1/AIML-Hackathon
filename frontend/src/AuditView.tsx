@@ -22,16 +22,60 @@ const AUDIT_ACTIONS = [
   'ROLE_CHANGED',
 ]
 
-function summarizeDetails(details: Record<string, unknown>): string {
+function formatDiffValue(val: unknown): string {
+  if (val === null || val === undefined || val === '') return '—'
+  if (typeof val === 'boolean') return val ? 'true' : 'false'
+  if (typeof val === 'object') return JSON.stringify(val)
+  return String(val)
+}
+
+function renderDetailSummary(log: AuditLogOut) {
+  const details = log.details || {}
   const parts: string[] = []
+  if (typeof details.title === 'string') parts.push(`"${details.title}"`)
   if (typeof details.filename === 'string') parts.push(details.filename)
+  if (details.version_number !== undefined) parts.push(`v${String(details.version_number)}`)
   if (typeof details.category === 'string') parts.push(`category: ${details.category}`)
+  if (typeof details.status === 'string') parts.push(`status: ${details.status}`)
+  if (details.deleted_version_count !== undefined) parts.push(`${String(details.deleted_version_count)} version(s) removed`)
   if (typeof details.reason === 'string') parts.push(`reason: ${details.reason}`)
   if (typeof details.username === 'string') parts.push(`user: ${details.username}`)
-  if (typeof details.new_role === 'string') parts.push(`role: ${details.new_role}`)
-  if (parts.length) return parts.join(' · ')
-  const raw = JSON.stringify(details)
-  return raw === '{}' ? '—' : raw.slice(0, 110)
+  if (typeof details.new_role === 'string' && details.new_role !== details.old_role) {
+    parts.push(`role: ${formatDiffValue(details.old_role)} → ${details.new_role}`)
+  }
+  if (details.new_identity_verified !== undefined && details.new_identity_verified !== details.old_identity_verified) {
+    parts.push(`identity_verified: ${formatDiffValue(details.old_identity_verified)} → ${formatDiffValue(details.new_identity_verified)}`)
+  }
+  if (details.new_active !== undefined && details.new_active !== details.old_active) {
+    parts.push(`active: ${formatDiffValue(details.old_active)} → ${formatDiffValue(details.new_active)}`)
+  }
+
+  const changesObj = (details.changes && typeof details.changes === 'object' && !Array.isArray(details.changes))
+    ? (details.changes as Record<string, { old?: unknown; new?: unknown }>)
+    : null
+  const changeEntries = changesObj ? Object.entries(changesObj) : []
+
+  const headline = parts.length
+    ? parts.join(' · ')
+    : (JSON.stringify(details) === '{}' ? '—' : JSON.stringify(details).slice(0, 110))
+
+  return (
+    <div>
+      <div>{headline}</div>
+      {changeEntries.length > 0 && (
+        <div className="audit-diff-list">
+          {changeEntries.map(([field, diff]) => (
+            <span className="audit-diff-chip" key={field}>
+              <span>{field}:</span>
+              <em>{formatDiffValue(diff?.old)}</em>
+              <span>→</span>
+              <strong>{formatDiffValue(diff?.new)}</strong>
+            </span>
+          ))}
+        </div>
+      )}
+    </div>
+  )
 }
 
 type AuditViewProps = {
@@ -186,25 +230,39 @@ export default function AuditView({ token, onOpenDocumentId, onNotice }: AuditVi
               </tr>
             </thead>
             <tbody>
-              {logs.map(log => (
-                <tr
-                  key={log.id}
-                  onClick={() => { if (log.document_id) onOpenDocumentId(log.document_id) }}
-                  style={{ cursor: log.document_id ? 'pointer' : 'default' }}
-                >
-                  <td><span className="table-category">{log.action}</span></td>
-                  <td>
-                    <span className="table-filename">
-                      <strong>{log.actor_label}</strong>
-                      {log.actor_id && <small>{log.actor_id.slice(0, 8)}…</small>}
-                    </span>
-                  </td>
-                  <td style={{ maxWidth: 320, whiteSpace: 'normal' }}>{summarizeDetails(log.details)}</td>
-                  <td>{log.sensitivity_snapshot || '—'}</td>
-                  <td className="table-date">{new Date(log.created_at).toLocaleString()}</td>
-                  <td>{log.document_id ? <code>{log.document_id.slice(0, 8)}…</code> : '—'}</td>
-                </tr>
-              ))}
+              {logs.map(log => {
+                const isDeletedDoc = log.action === 'DOCUMENT_DELETED'
+                const canOpenDoc = Boolean(log.document_id) && !isDeletedDoc
+                return (
+                  <tr
+                    key={log.id}
+                    onClick={() => {
+                      if (canOpenDoc && log.document_id) onOpenDocumentId(log.document_id)
+                      else if (isDeletedDoc) onNotice('This document was permanently deleted; its audit record is preserved.')
+                    }}
+                    style={{ cursor: log.document_id ? 'pointer' : 'default' }}
+                  >
+                    <td><span className="table-category">{log.action}</span></td>
+                    <td>
+                      <span className="table-filename">
+                        <strong>{log.actor_label}</strong>
+                        {log.actor_id && <small>{log.actor_id.slice(0, 8)}…</small>}
+                      </span>
+                    </td>
+                    <td style={{ maxWidth: 380, whiteSpace: 'normal' }}>{renderDetailSummary(log)}</td>
+                    <td>{log.sensitivity_snapshot || '—'}</td>
+                    <td className="table-date">{new Date(log.created_at).toLocaleString()}</td>
+                    <td>
+                      {log.document_id ? (
+                        <span>
+                          <code>{log.document_id.slice(0, 8)}…</code>
+                          {isDeletedDoc && <small style={{ display: 'block', color: '#9b3b2e' }}>Deleted</small>}
+                        </span>
+                      ) : '—'}
+                    </td>
+                  </tr>
+                )
+              })}
             </tbody>
           </table>
         </div>

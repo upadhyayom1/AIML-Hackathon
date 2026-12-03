@@ -366,6 +366,7 @@ export default function KnowledgeGraph({
       }
     })
   }, [rawNodes, positions])
+
   const nodeById = useMemo(() => new Map(nodes.map(n => [n.id, n])), [nodes])
   const edgeById = useMemo(() => new Map(edges.map(e => [e.id, e])), [edges])
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import os
 import re
 import uuid
@@ -9,9 +10,11 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
+import pymupdf as fitz
 import sqlalchemy as sa
 from fastapi import APIRouter, Body, Depends, File, Form, Query, Request, UploadFile
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
+from PIL import Image, ImageOps
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -867,6 +870,74 @@ def get_document_page(
     )
 
 
+@documents_router.get("/documents/{doc_id}/pages/{page_number}/image")
+def get_document_page_image(
+    doc_id: str,
+    page_number: int,
+    version_id: str | None = Query(default=None),
+    dpi: int = Query(default=170, ge=72, le=300),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Response:
+    """Render an authorized document page (PDF or image/TIFF frame) as a PNG scan preview."""
+    if page_number < 1:
+        raise AppError(400, "INVALID_PAGE_NUMBER", "Page number must be >= 1")
+
+    doc = get_visible_document_or_404(
+        db,
+        current_user,
+        parse_uuid(doc_id, "document_id"),
+        include_archived=current_user.role == "ADMIN",
+    )
+    ver = _select_accessible_version(db, current_user, doc, version_id)
+    file_path = resolve_storage_file(ver.storage_path)
+    if not file_path.is_file():
+        raise AppError(404, "FILE_NOT_FOUND", "Stored document file not found")
+
+    if ver.mime_type == "application/pdf" or file_path.suffix.lower() == ".pdf":
+        try:
+            pdf = fitz.open(str(file_path))
+        except Exception as exc:
+            raise AppError(422, "INVALID_FILE", "Could not open PDF for preview") from exc
+        with pdf:
+            if pdf.is_encrypted or getattr(pdf, "needs_pass", False):
+                raise AppError(422, "ENCRYPTED_PDF", "Encrypted PDF cannot be previewed")
+            if page_number > pdf.page_count:
+                raise AppError(404, "PAGE_NOT_FOUND", "Document page not found")
+            page = pdf.load_page(page_number - 1)
+            rect = page.rect
+            max_dim = max(rect.width, rect.height, 1.0)
+            zoom = min(float(dpi) / 72.0, 2200.0 / max_dim)
+            pix = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), alpha=False)
+            png_bytes = pix.tobytes("png")
+    else:
+        try:
+            with Image.open(str(file_path)) as img:
+                total_frames = getattr(img, "n_frames", 1)
+                if page_number > total_frames:
+                    raise AppError(404, "PAGE_NOT_FOUND", "Document page not found")
+                if total_frames > 1:
+                    img.seek(page_number - 1)
+                frame = ImageOps.exif_transpose(img).convert("RGB")
+                frame.thumbnail((2000, 2400), Image.Resampling.LANCZOS)
+                buf = io.BytesIO()
+                frame.save(buf, format="PNG")
+                png_bytes = buf.getvalue()
+        except AppError:
+            raise
+        except Exception as exc:
+            raise AppError(422, "INVALID_FILE", "Could not decode image for preview") from exc
+
+    return Response(
+        content=png_bytes,
+        media_type="image/png",
+        headers={
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
 # --- Metadata Editing & Review ---
 
 
@@ -1454,6 +1525,11 @@ def delete_document_permanently(
     group_snap = doc.group_name
     category_snap = doc.category
     active_ver_snap = doc.active_version_id
+    title_snap = doc.title
+    active_filename_snap = next(
+        (v.original_filename for v in versions if v.id == active_ver_snap),
+        versions[0].original_filename if versions else None,
+    )
 
     doc.student_visible = False
     doc.active_version_id = None
@@ -1463,6 +1539,16 @@ def delete_document_permanently(
     db.delete(doc)
     db.flush()
     prune_orphan_graph_rows(db)
+
+    delete_details: dict[str, Any] = {
+        "category": category_snap,
+        "reason": effective_reason,
+        "deleted_version_count": len(storage_paths),
+    }
+    if sensitivity_snap != "CONFIDENTIAL" and category_snap != "UFM":
+        delete_details["title"] = title_snap
+        if active_filename_snap:
+            delete_details["filename"] = active_filename_snap
 
     record_audit(
         db,
@@ -1474,11 +1560,7 @@ def delete_document_permanently(
         sensitivity_snapshot=sensitivity_snap,
         owner_id_snapshot=owner_snap,
         group_snapshot=group_snap,
-        details={
-            "category": category_snap,
-            "reason": effective_reason,
-            "deleted_version_count": len(storage_paths),
-        },
+        details=delete_details,
     )
     db.commit()
 

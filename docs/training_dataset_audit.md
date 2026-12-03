@@ -14,27 +14,27 @@
 
 ---
 
-## 2. Verified Category Taxonomy vs. Observed Sample Templates
+## 2. Verified 14-Category Taxonomy & Observed Sample Templates
 
-Confirmed official categories currently agreed in [db.py](file:///c:/Users/Harsh%20Navlakha/OneDrive/Desktop/AI%20Hackathon/AIML-Hackathon/backend/app/db.py) (`BASE_CATEGORY_GROUPS`):
+Confirmed 14 official categories across [db.py](file:///Users/om_upadhyay/OM/workspace/Projects/AIML-Hackathon/backend/app/db.py) (`BASE_CATEGORY_GROUPS`) and [__init__.py](file:///Users/om_upadhyay/OM/workspace/Projects/AIML-Hackathon/backend/intelligence/__init__.py) (`CATEGORY_TAXONOMY`):
 
 | Category Code | Group | Verified | Observed in Bounded Sample |
 |---|---|---|---|
 | `RESEARCH_PAPER` | `FACULTY` | Yes | Journal paper (`-01`), Conference publication (`-02`) |
 | `PATENT` | `FACULTY` | Yes | Patent disclosure (`-03`) |
-| `GRANT_SANCTION` | `FACULTY` | Yes | Grant utilization (`-05`), Recurring grant (`-09`), Capital grant (`-10`) |
+| `PROJECT_PROPOSAL` | `FACULTY` | Yes | Research project proposal (`-04`) |
+| `GRANT_UTILIZATION` | `FACULTY` | Yes | Faculty grant utilization statement (`-05`) |
+| `SUPERVISION_REGISTER` | `FACULTY` | Yes | Professor supervision register (`-06`) |
+| `PHD_PROGRESS` | `FACULTY` | Yes | PhD research progress (`-07`) |
+| `MBA_RECORD` | `STUDENT` | Yes | MBA semester and work experience record (`-08`) |
+| `RECURRING_GRANT` | `DEPARTMENT` | Yes | Recurring grant allocation (`-09`) |
+| `GRANT_SANCTION` | `FACULTY` | Yes | Non-recurring capital grant sanction (`-10`, demo grant) |
 | `OFFICIAL_NOTICE` | `DEPARTMENT` | Yes | Official correspondence (`-11`) |
 | `INTERNSHIP` | `STUDENT` | Yes | Industrial internship completion record (`-12`) |
 | `SCHOLARSHIP` | `STUDENT` | Yes | Scholarship award record (`-13`) |
 | `BT_PROJECT` | `STUDENT` | Yes | BTech final project (`-14`) |
-| `UFM` | `DEPARTMENT` | Yes | Examination disciplinary case record (`-15`) |
+| `UFM` | `DEPARTMENT` | Yes | Examination disciplinary case record (`-15`, always `CONFIDENTIAL`) |
 | `UNKNOWN` | `UNKNOWN` | Internal fallback | Used only for low-confidence/unclassified review, never as a training class |
-
-**Unmapped candidate templates observed in sample (awaiting 14-category taxonomy confirmation):**
-- `-04`: Research project proposal
-- `-06`: Professor supervision register
-- `-07`: PhD research progress
-- `-08`: MBA semester and work experience record
 
 ---
 

@@ -87,18 +87,25 @@ AUDIT_ACTIONS = (
     "USER_CREATED",
     "ROLE_CHANGED",
 )
-STUDENT_ALLOWED_CATEGORIES = ("INTERNSHIP", "SCHOLARSHIP", "BT_PROJECT")
+STUDENT_ALLOWED_CATEGORIES = ("INTERNSHIP", "SCHOLARSHIP", "BT_PROJECT", "MBA_RECORD")
 
-# Confirmed baseline taxonomy from specifications. Remaining official dataset
-# categories can be added here or via TAXONOMY_FILE once confirmed by Harsh.
+# Confirmed 14-category taxonomy derived from the official dataset templates.
+# Demo grant sanctions (non-recurring capital grant with Principal Investigator) belong in
+# GRANT_SANCTION -> FACULTY; departmental recurring allocations belong in RECURRING_GRANT -> DEPARTMENT.
 BASE_CATEGORY_GROUPS: dict[str, str] = {
     "INTERNSHIP": "STUDENT",
     "SCHOLARSHIP": "STUDENT",
     "BT_PROJECT": "STUDENT",
+    "MBA_RECORD": "STUDENT",
     "RESEARCH_PAPER": "FACULTY",
     "PATENT": "FACULTY",
     "GRANT_SANCTION": "FACULTY",
+    "PROJECT_PROPOSAL": "FACULTY",
+    "GRANT_UTILIZATION": "FACULTY",
+    "SUPERVISION_REGISTER": "FACULTY",
+    "PHD_PROGRESS": "FACULTY",
     "OFFICIAL_NOTICE": "DEPARTMENT",
+    "RECURRING_GRANT": "DEPARTMENT",
     "UFM": "DEPARTMENT",
     "UNKNOWN": "UNKNOWN",
 }

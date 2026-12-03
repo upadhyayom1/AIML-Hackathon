@@ -589,11 +589,22 @@ def commit_intelligence_result(
         }
 
         was_revision = doc.active_version_id is not None and version.version_number > 1
+        raw_title = str(validated["title"] or "").strip()
+        try:
+            uuid.UUID(raw_title)
+            is_uuid_title = True
+        except ValueError:
+            is_uuid_title = False
+        safe_title = (
+            Path(version.original_filename).stem[:160] or raw_title
+            if is_uuid_title or raw_title == "Untitled Document"
+            else raw_title
+        )
         doc.active_version_id = version.id
         doc.pending_version_id = None
         doc.category = validated["category"]
         doc.group_name = validated["group"]
-        doc.title = validated["title"]
+        doc.title = safe_title
         doc.sensitivity = validated["sensitivity"]
         doc.sensitivity_flags = validated["sensitivity_flags"]
         doc.status = validated["status"]
