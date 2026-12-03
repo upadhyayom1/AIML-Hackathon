@@ -37,8 +37,26 @@ import numpy as np
 import spacy
 import torch
 from rapidfuzz import fuzz
-from sentence_transformers import SentenceTransformer
 
+from intelligence.classifier import (
+    load_trained_classifier,
+    predict_with_trained_classifier,
+    reset_classifier_cache,
+)
+from intelligence.embedding import (
+    CHUNK_OVERLAP_TOKENS,
+    EMBED_BATCH_SIZE,
+    EMBEDDING_DIM,
+    TARGET_CHUNK_TOKENS,
+    aggregate_chunk_embeddings,
+    chunk_text_by_tokens as _chunk_text_by_tokens,
+    embed_document_text,
+    embed_pages,
+    embed_query,
+    encode_texts,
+    get_embedding_model,
+    validate_vector as _validate_vector,
+)
 from intelligence.ocr import (
     ERROR_ENCRYPTED_PDF,
     ERROR_INVALID_FILE,
@@ -53,19 +71,8 @@ from intelligence.ocr import (
 
 logger = logging.getLogger(__name__)
 
-# Conservative CPU thread budget so API server stays responsive.
-_TORCH_THREADS = int(os.environ.get("INTELLIGENCE_TORCH_THREADS", "2"))
-try:
-    torch.set_num_threads(max(1, _TORCH_THREADS))
-except Exception:
-    pass
-
-EMBEDDING_DIM = 384
 MIN_CHUNK_TOKENS = 180
-TARGET_CHUNK_TOKENS = 200
 MAX_CHUNK_TOKENS = 220
-CHUNK_OVERLAP_TOKENS = 30
-EMBED_BATCH_SIZE = int(os.environ.get("INTELLIGENCE_EMBED_BATCH_SIZE", "24"))
 
 VALID_GROUPS = {"FACULTY", "DEPARTMENT", "STUDENT", "UNKNOWN"}
 VALID_SENSITIVITIES = {"PUBLIC", "INTERNAL", "RESTRICTED", "CONFIDENTIAL", "UNKNOWN"}
@@ -545,73 +552,10 @@ PUBLIC_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
 ]
 
 # Thread-safe singletons for local pretrained models
-_MODEL_LOCK = threading.Lock()
-_EMBEDDING_MODEL: SentenceTransformer | None = None
 _SPACY_LOCK = threading.Lock()
 _SPACY_NLP: Any = None
 _PROTO_LOCK = threading.Lock()
 _CATEGORY_PROTO_EMBEDDINGS: dict[str, np.ndarray] = {}
-
-
-def _resolve_minilm_source() -> tuple[str, bool]:
-    """Return local path to MiniLM snapshot if present, else local HF model id."""
-    model_dir_env = os.environ.get("MODEL_DIR", "").strip()
-    candidate_dirs = []
-    if model_dir_env:
-        candidate_dirs.append(Path(model_dir_env) / "minilm")
-        candidate_dirs.append(Path(model_dir_env))
-    repo_backend_models = Path(__file__).resolve().parent.parent / "models" / "minilm"
-    candidate_dirs.append(repo_backend_models)
-
-    for cand in candidate_dirs:
-        if cand.is_dir() and (cand / "config.json").is_file():
-            return str(cand), True
-
-    return "sentence-transformers/all-MiniLM-L6-v2", False
-
-
-def get_embedding_model() -> SentenceTransformer:
-    """Load the local all-MiniLM-L6-v2 embedding model once per process (no downloads)."""
-    global _EMBEDDING_MODEL
-    if _EMBEDDING_MODEL is not None:
-        return _EMBEDDING_MODEL
-
-    with _MODEL_LOCK:
-        if _EMBEDDING_MODEL is not None:
-            return _EMBEDDING_MODEL
-
-        source, is_local_dir = _resolve_minilm_source()
-        try:
-            model = SentenceTransformer(
-                source,
-                device="cpu",
-                local_files_only=True,
-                trust_remote_code=False,
-            )
-            dim = (
-                model.get_embedding_dimension()
-                if hasattr(model, "get_embedding_dimension")
-                else model.get_sentence_embedding_dimension()
-            )
-            if dim != EMBEDDING_DIM:
-                raise IntelligenceError(
-                    ERROR_MODEL_UNAVAILABLE,
-                    f"Loaded embedding model has unexpected dimension {dim} (expected {EMBEDDING_DIM}).",
-                )
-            _EMBEDDING_MODEL = model
-            logger.info(
-                "Loaded local MiniLM model (local_dir=%s, max_seq_length=%s)",
-                is_local_dir,
-                getattr(model, "max_seq_length", None),
-            )
-            return _EMBEDDING_MODEL
-        except IntelligenceError:
-            raise
-        except Exception as exc:
-            raise IntelligenceError(
-                ERROR_MODEL_UNAVAILABLE,
-                f"Local all-MiniLM-L6-v2 model unavailable offline: {exc}",
-            ) from exc
 
 
 def get_spacy_nlp() -> Any:
@@ -633,7 +577,7 @@ def get_spacy_nlp() -> Any:
             ) from exc
 
 
-def _get_category_prototypes(model: SentenceTransformer) -> dict[str, np.ndarray]:
+def _get_category_prototypes(model: Any) -> dict[str, np.ndarray]:
     """Compute and cache normalized prototype embeddings for every taxonomy category."""
     with _PROTO_LOCK:
         missing = [
@@ -646,15 +590,8 @@ def _get_category_prototypes(model: SentenceTransformer) -> dict[str, np.ndarray
                 descriptions = CATEGORY_RULES[cat].get("descriptions", [])
                 if not descriptions:
                     continue
-                vecs = model.encode(
-                    descriptions,
-                    batch_size=len(descriptions),
-                    normalize_embeddings=True,
-                    convert_to_numpy=True,
-                    show_progress_bar=False,
-                )
-                vecs = np.asarray(vecs, dtype=np.float32)
-                _CATEGORY_PROTO_EMBEDDINGS[cat] = vecs
+                vecs = encode_texts(descriptions, batch_size=len(descriptions))
+                _CATEGORY_PROTO_EMBEDDINGS[cat] = np.asarray(vecs, dtype=np.float32)
         return dict(_CATEGORY_PROTO_EMBEDDINGS)
 
 
@@ -975,7 +912,27 @@ def classify(pages: list[dict[str, Any]]) -> dict[str, Any]:
         rule_positive_totals[cat] = pos_score
         evidence_by_cat[cat] = cat_evidence[:8]
 
-    # 2. Semantic scoring using local all-MiniLM-L6-v2
+    # 2. If a trained Logistic Regression classifier artifact is loaded, use
+    #    Frozen MiniLM -> 384-d Document Embedding -> Trained LogisticRegression.
+    trained_clf = load_trained_classifier()
+    if trained_clf is not None:
+        try:
+            doc_vec, _chunks = embed_document_text(pages)
+            top_rule_cat = max(rule_scores.items(), key=lambda kv: kv[1])[0] if rule_scores else "UNKNOWN"
+            lr_res = predict_with_trained_classifier(
+                doc_vec,
+                trained_clf,
+                category_taxonomy=CATEGORY_TAXONOMY,
+                pages=pages,
+                rule_evidence=evidence_by_cat.get(top_rule_cat, []),
+            )
+            if lr_res["category"] in evidence_by_cat:
+                lr_res["classification_evidence"] = evidence_by_cat[lr_res["category"]]
+            return lr_res
+        except ValueError:
+            pass
+
+    # 3. Fallback when no trained artifact exists: Hybrid Rule + MiniLM Semantic Similarity
     model = get_embedding_model()
     prototypes = _get_category_prototypes(model)
     tokenizer = model.tokenizer
