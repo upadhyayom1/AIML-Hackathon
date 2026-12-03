@@ -1,151 +1,109 @@
-import { useEffect, useRef, useState, type CSSProperties, type ChangeEvent, type DragEvent } from 'react'
-import { ArrowDown, Check, CloudUpload, FileImage, FileText, FlaskConical, RotateCcw, ShieldAlert, Sparkles, Trash2, X } from 'lucide-react'
-import './upload-lab.css'
+import { useRef, useState } from 'react'
+import { ChevronRight, CloudUpload, FileImage, FileText, LockKeyhole, ShieldCheck, Sparkles, X } from 'lucide-react'
 
-type Destination = 'faculty' | 'department' | 'students' | 'review'
-type FilePhase = 'staged' | 'moving' | 'sorted'
-type IntakeFile = { id: string; file: File; phase: FilePhase; slot: number; destination?: Destination; category?: string; demo?: boolean }
+type Stage = 'staged' | 'intake' | 'awaiting' | 'uploading' | 'submitted' | 'failed'
+type Staged = { id: string; file: File; stage: Stage; error?: string }
 
-const LIMIT = 12
-const GROUPS: { id: Destination; title: string; subtitle: string; mark: string }[] = [
-  { id: 'faculty', title: 'Faculty', subtitle: 'Papers, patents & records', mark: 'F' },
-  { id: 'department', title: 'Department', subtitle: 'Grants, circulars & reports', mark: 'D' },
-  { id: 'students', title: 'Students', subtitle: 'Internships, projects & forms', mark: 'S' },
-  { id: 'review', title: 'Needs review', subtitle: 'Unclear or sensitive scans', mark: '!' },
-]
+const formatBytes = (bytes: number) => bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+const apiBase = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '')
 
-const EXAMPLES = [
-  'Faculty_Patent_IoT_Sensor.pdf',
-  'Department_Grant_Sanction.pdf',
-  'Student_Internship_Certificate.pdf',
-  'Student_Project_Report.pdf',
-  'Unclear_Scan_024.pdf',
-]
-
-function classifyDemo(file: File): { destination: Destination; category: string } {
-  const name = file.name.toLowerCase()
-  if (/ufm|disciplin|confidential|unclear|unknown/.test(name)) return { destination: 'review', category: 'Manual review' }
-  if (/grant|sanction|circular|notice|department|meeting|administrative/.test(name)) return { destination: 'department', category: /grant|sanction/.test(name) ? 'Grant sanction' : 'Department record' }
-  if (/internship|scholarship|student|project.report|btech|b\.tech/.test(name)) return { destination: 'students', category: /internship/.test(name) ? 'Internship certificate' : /scholarship/.test(name) ? 'Scholarship' : 'Student project' }
-  if (/patent|research|faculty|evaluation|paper/.test(name)) return { destination: 'faculty', category: /patent/.test(name) ? 'Patent' : 'Faculty record' }
-  return { destination: 'review', category: 'Manual review' }
+type UploadLabProps = {
+  onNotice?: (message: string) => void
+  onBrowseArchive?: () => void
 }
 
-const sizeOf = (size: number) => size < 1024 * 1024 ? `${Math.max(1, Math.round(size / 1024))} KB` : `${(size / (1024 * 1024)).toFixed(1)} MB`
-const pause = (ms: number) => new Promise<void>(resolve => window.setTimeout(resolve, ms))
-
-export default function UploadLab() {
-  const [files, setFiles] = useState<IntakeFile[]>([])
-  const [running, setRunning] = useState(false)
+export default function UploadLab({ onNotice, onBrowseArchive }: UploadLabProps) {
+  const [staged, setStaged] = useState<Staged[]>([])
   const [dragging, setDragging] = useState(false)
-  const [skipMotion, setSkipMotion] = useState(false)
-  const [message, setMessage] = useState('Add documents or load the sample batch to see the sorting flow.')
-  const [landing, setLanding] = useState<Destination | null>(null)
-  const inputRef = useRef<HTMLInputElement>(null)
-  const sceneRef = useRef<HTMLDivElement>(null)
-  const cardRefs = useRef(new Map<string, HTMLDivElement>())
-  const binRefs = useRef(new Map<Destination, HTMLElement>())
-  const aliveRef = useRef(true)
-  const animationsRef = useRef<Animation[]>([])
-  const staged = files.filter(item => item.phase === 'staged')
-  const sorted = files.filter(item => item.phase === 'sorted')
+  const [busy, setBusy] = useState(false)
+  const fileInput = useRef<HTMLInputElement>(null)
 
-  useEffect(() => () => { aliveRef.current = false; animationsRef.current.forEach(animation => animation.cancel()) }, [])
-
-  function addFiles(input: FileList | File[], demo = false) {
-    if (running) return
-    const incoming = Array.from(input)
-    const room = LIMIT - files.filter(item => item.phase !== 'sorted').length
-    let invalid = 0
-    const valid = incoming.filter(file => {
-      const okay = /\.(pdf|png|jpe?g|tiff?|webp)$/i.test(file.name) && file.size <= 25 * 1024 * 1024
-      if (!okay) invalid++
-      return okay
-    }).slice(0, Math.max(room, 0))
-    setFiles(current => {
-      const occupied = new Set(current.filter(item => item.phase !== 'sorted').map(item => item.slot))
-      const additions = valid.map(file => {
-        const slot = Array.from({ length: LIMIT }, (_, index) => index).find(index => !occupied.has(index))!
-        occupied.add(slot)
-        return { id: crypto.randomUUID(), file, phase: 'staged' as const, slot, demo }
-      })
-      return [...current, ...additions]
-    })
-    if (invalid || incoming.length > valid.length) setMessage(`${invalid} invalid file${invalid === 1 ? '' : 's'}; ${Math.max(0, incoming.length - invalid - valid.length)} over the ${LIMIT}-file display limit. Use PDF or images up to 25 MB.`)
-    else if (valid.length) setMessage(`${valid.length} document${valid.length === 1 ? '' : 's'} ready. Dump to watch them travel through the funnel.`)
-  }
-
-  function loadExamples() {
-    const examples = EXAMPLES.map(name => new File(['Preview document'], name, { type: 'application/pdf' }))
-    addFiles(examples, true)
-  }
-
-  async function moveCard(item: IntakeFile, index: number) {
-    await pause(index * 140)
-    if (!aliveRef.current) return
-    const result = classifyDemo(item.file)
-    const element = cardRefs.current.get(item.id)
-    const scene = sceneRef.current
-    const target = binRefs.current.get(result.destination)
-    setFiles(current => current.map(entry => entry.id === item.id ? { ...entry, phase: 'moving' } : entry))
-    if (element && scene && target && !skipMotion && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      const from = element.getBoundingClientRect()
-      const sceneBox = scene.getBoundingClientRect()
-      const binBox = target.getBoundingClientRect()
-      const startX = from.left + from.width / 2
-      const startY = from.top + from.height / 2
-      const mouthX = sceneBox.left + sceneBox.width / 2
-      const mouthY = sceneBox.top + (window.innerWidth <= 760 ? sceneBox.height - 290 : 147)
-      const neckY = sceneBox.top + (window.innerWidth <= 760 ? sceneBox.height - 78 : 425)
-      const endX = binBox.left + binBox.width / 2
-      const endY = binBox.top + Math.min(82, binBox.height / 2)
-      const frame = (x: number, y: number, scale: number, opacity: number, offset: number) => ({ transform: `translate(${x - startX}px, ${y - startY}px) scale(${scale})`, opacity, offset })
-      const animation = element.animate([
-        frame(startX, startY, 1, 1, 0),
-        frame(mouthX, mouthY, .82, 1, .28),
-        frame(mouthX, neckY, .48, 1, .62),
-        frame(endX, endY, .58, 1, .9),
-        frame(endX, endY, .32, 0, 1),
-      ], { duration: 1750, easing: 'cubic-bezier(.37,.02,.35,1)', fill: 'forwards' })
-      animationsRef.current.push(animation)
-      try { await animation.finished } catch { /* Component was unmounted. */ }
-      animationsRef.current = animationsRef.current.filter(entry => entry !== animation)
+  function addFiles(list: FileList | File[]) {
+    const files = Array.from(list)
+    const accepted: Staged[] = []
+    let rejected = 0
+    for (const file of files) {
+      const valid = /\.(pdf|png|jpe?g|tiff?|webp)$/i.test(file.name) && file.size <= 25 * 1024 * 1024
+      if (valid) accepted.push({ id: crypto.randomUUID(), file, stage: 'staged' })
+      else rejected++
     }
-    if (!aliveRef.current) return
-    setLanding(result.destination)
-    setFiles(current => current.map(entry => entry.id === item.id ? { ...entry, phase: 'sorted', ...result } : entry))
-    setMessage(`${item.file.name} → ${GROUPS.find(group => group.id === result.destination)!.title} · ${result.category}`)
-    window.setTimeout(() => { if (aliveRef.current) setLanding(current => current === result.destination ? null : current) }, 650)
+    setStaged(current => [...current, ...accepted])
+    if (rejected) onNotice?.(`${rejected} file${rejected > 1 ? 's' : ''} skipped. Use PDF, PNG, JPG, TIFF or WEBP up to 25 MB.`)
   }
 
-  async function dump() {
-    if (!staged.length || running) return
-    setRunning(true)
-    setMessage(`Routing ${staged.length} document${staged.length === 1 ? '' : 's'} with the demo classifier…`)
-    await Promise.all(staged.map(moveCard))
-    if (aliveRef.current) { setRunning(false); setMessage(`Demo complete. ${staged.length} document${staged.length === 1 ? '' : 's'} collected below.`) }
+  async function dumpDocuments() {
+    const batch = staged.filter(item => item.stage === 'staged' || item.stage === 'failed' || item.stage === 'awaiting')
+    if (!batch.length || busy) return
+    setBusy(true)
+    setStaged(current => current.map(item => batch.some(b => b.id === item.id) ? { ...item, stage: 'intake' } : item))
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    if (!reduced) await new Promise(resolve => window.setTimeout(resolve, 820))
+    if (!apiBase) {
+      setStaged(current => current.map(item => batch.some(b => b.id === item.id) ? { ...item, stage: 'awaiting' } : item))
+      onNotice?.('Files are staged locally. Connect an API to submit them for OCR and classification.')
+      setBusy(false)
+      return
+    }
+    try {
+      const create = await fetch(`${apiBase}/batches`, { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ files: batch.map(item => ({ clientFileId: item.id, filename: item.file.name })) }) })
+      if (!create.ok) throw new Error(`Batch request failed (${create.status})`)
+      const { id: batchId } = await create.json()
+      if (!batchId) throw new Error('Batch response has no ID')
+      for (const item of batch) {
+        setStaged(current => current.map(x => x.id === item.id ? { ...x, stage: 'uploading' } : x))
+        const body = new FormData(); body.append('file', item.file); body.append('clientFileId', item.id)
+        try {
+          const result = await fetch(`${apiBase}/batches/${encodeURIComponent(batchId)}/files`, { method: 'POST', credentials: 'include', headers: { 'Idempotency-Key': item.id }, body })
+          if (!result.ok) throw new Error(`Upload failed (${result.status})`)
+          setStaged(current => current.map(x => x.id === item.id ? { ...x, stage: 'submitted' } : x))
+        } catch (error) { setStaged(current => current.map(x => x.id === item.id ? { ...x, stage: 'failed', error: String(error) } : x)) }
+      }
+      onNotice?.('Files submitted. Classification results require the connected backend.')
+    } catch (error) {
+      setStaged(current => current.map(x => batch.some(b => b.id === x.id) ? { ...x, stage: 'failed', error: String(error) } : x))
+      onNotice?.('Could not start the batch. Check the API connection and retry.')
+    } finally { setBusy(false) }
   }
 
-  const slot = (index: number): CSSProperties => ({ '--slot-x': `${[13, 29, 71, 87][index % 4]}%`, '--slot-y': `${19 + Math.floor(index / 4) * 20}%` } as CSSProperties)
-  const onFileChange = (event: ChangeEvent<HTMLInputElement>) => { if (event.target.files) addFiles(event.target.files); event.target.value = '' }
-  const onDrop = (event: DragEvent<HTMLDivElement>) => { event.preventDefault(); setDragging(false); if (event.dataTransfer.files.length) addFiles(event.dataTransfer.files) }
-
-  return <div className="intake-page">
-    <div className="intake-heading"><div><div className="eyebrow">DOCUMENT PROCESSING LAB</div><h1>Document intake</h1><p>Drop a batch into the funnel. Watch each file find its destination.</p></div><span className="intake-demo-badge"><FlaskConical size={15}/> DEMO CLASSIFIER</span></div>
-    <div className="intake-topline"><div className="intake-steps"><span><i>01</i> Stage documents</span><b/><span><i>02</i> Dump into intake</span><b/><span><i>03</i> Collect by category</span></div><div className="intake-options"><label><input type="checkbox" checked={skipMotion} onChange={event => setSkipMotion(event.target.checked)}/> Skip animations</label></div></div>
-    <input ref={inputRef} className="visually-hidden" type="file" multiple accept=".pdf,.png,.jpg,.jpeg,.tif,.tiff,.webp" onChange={onFileChange}/>
-    <div className={`funnel-scene ${dragging ? 'is-dragging' : ''} ${running ? 'is-running' : ''}`} ref={sceneRef} onDragOver={event => { event.preventDefault(); if (!running) setDragging(true) }} onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setDragging(false) }} onDrop={onDrop}>
-      <div className="scene-grain"/><div className="scene-glow"/>
-      <div className="funnel-art" aria-hidden="true"><div className="funnel-halo"/><div className="funnel-rim"><span/></div><div className="funnel-glass"><span className="funnel-ring ring-a"/><span className="funnel-ring ring-b"/><span className="funnel-ring ring-c"/><div className="funnel-core"><Sparkles size={22}/></div></div><div className="funnel-neck"><span/></div><div className="funnel-base"/></div>
-      <div className="funnel-caption"><span>INTAKE CHAMBER</span><strong>{running ? 'Sorting documents' : 'Ready for documents'}</strong><small>{running ? 'Following each file to its destination' : 'PDF and image files · up to 12 at a time'}</small></div>
-      <div className="stage-grid">{files.filter(item => item.phase !== 'sorted').map(item => <div key={item.id} className={`funnel-card ${item.phase === 'moving' ? 'is-moving' : ''}`} style={slot(item.slot)} ref={element => { if (element) cardRefs.current.set(item.id, element); else cardRefs.current.delete(item.id) }}><span className="funnel-file-icon">{/\.(pdf)$/i.test(item.file.name) ? <FileText size={20}/> : <FileImage size={20}/>}</span><span className="funnel-file-info"><strong title={item.file.name}>{item.file.name}</strong><small>{item.demo ? 'Sample · ' : ''}{sizeOf(item.file.size)}</small></span>{item.phase === 'staged' && <button aria-label={`Remove ${item.file.name}`} onClick={() => setFiles(current => current.filter(entry => entry.id !== item.id))}><X size={14}/></button>}</div>)}</div>
-      {!files.some(item => item.phase !== 'sorted') && !running && <div className="funnel-empty-hint"><CloudUpload size={18}/> Drag files anywhere into this space</div>}
-      {dragging && <div className="funnel-drop-cover"><CloudUpload size={34}/><strong>Release to stage documents</strong></div>}
+  return <>
+    <div className="page-heading compact"><div><div className="eyebrow">DOCUMENT PROCESSING</div><h1>Upload lab</h1><p>Bring documents in. Follow each file from intake to its verified result.</p></div><span className="surface-chip"><span className="chip-dot"/> {apiBase ? 'API configured' : 'Local preview'}</span></div>
+    <div className="upload-layout">
+      <section className="panel upload-left">
+        <div className="section-title"><div><h2>New batch</h2><p>PDF, PNG, JPG, TIFF or WEBP · 25 MB each</p></div></div>
+        <input ref={fileInput} className="visually-hidden" type="file" multiple accept=".pdf,.png,.jpg,.jpeg,.tif,.tiff,.webp" onChange={e => { if (e.target.files) addFiles(e.target.files); e.target.value = '' }}/>
+        <div className={`dropzone ${dragging ? 'dragging' : ''}`} onDragOver={e => { e.preventDefault(); setDragging(true) }} onDragLeave={() => setDragging(false)} onDrop={e => { e.preventDefault(); setDragging(false); if (e.dataTransfer.files) addFiles(e.dataTransfer.files) }}>
+          <span className="dropzone-icon"><CloudUpload size={26} strokeWidth={1.7}/></span>
+          <strong>Drop your files here</strong>
+          <p>or choose documents from your device</p>
+          <button className="secondary-button" onClick={() => fileInput.current?.click()}>Browse files</button>
+        </div>
+        <div className="manifest-head"><strong>Batch manifest</strong><span>{staged.length} files</span></div>
+        <div className="manifest">{staged.length ? staged.map(item => <div className="manifest-item" key={item.id}><span className="file-icon">{/\.(png|jpe?g|webp|tiff?)$/i.test(item.file.name) ? <FileImage size={20}/> : <FileText size={20}/>}</span><span className="manifest-name"><strong title={item.file.name}>{item.file.name}</strong><small>{formatBytes(item.file.size)} · {item.stage === 'awaiting' ? 'Awaiting API' : item.stage === 'submitted' ? 'Submitted' : item.stage === 'uploading' ? 'Uploading' : item.stage === 'intake' ? 'Entering intake' : item.stage === 'failed' ? 'Failed — retry available' : 'Ready to submit'}</small></span>{item.stage === 'staged' || item.stage === 'awaiting' || item.stage === 'failed' ? <button className="small-icon" aria-label={`Remove ${item.file.name}`} onClick={() => setStaged(current => current.filter(x => x.id !== item.id))}><X size={17}/></button> : <span className={`status-dot ${item.stage}`}/>}</div>) : <div className="empty-manifest">Selected files will appear here.</div>}</div>
+        <button className="primary-button dump-button" disabled={!staged.some(x => x.stage === 'staged' || x.stage === 'failed' || x.stage === 'awaiting') || busy} onClick={() => void dumpDocuments()}><CloudUpload size={18}/> {busy ? 'Preparing batch…' : `Dump ${staged.filter(x => x.stage === 'staged' || x.stage === 'failed' || x.stage === 'awaiting').length} document${staged.filter(x => x.stage === 'staged' || x.stage === 'failed' || x.stage === 'awaiting').length === 1 ? '' : 's'}`}</button>
+      </section>
+      <section className="panel funnel-panel">
+        <div className="funnel-head"><div><span className="eyebrow">LIVE WORKSPACE</span><h2>Processing flow</h2></div><span className="scene-mode">2D overview</span></div>
+        <div className="flow-stage">
+          <div className="flow-dots"><span/><span/><span/><span/><span/></div>
+          {busy && staged.filter(x => x.stage === 'intake').slice(0, 3).map((item, index) => <span className="flying-document" style={{ animationDelay: `${index * 110}ms` }} key={item.id}><FileText size={16}/></span>)}
+          <div className="flow-step step-staged"><span className="step-icon"><FileText size={20}/></span><span><strong>Staged documents</strong><small>{staged.filter(x => x.stage === 'staged').length} ready</small></span></div>
+          <div className="flow-line"/>
+          <div className={`intake-vessel ${busy ? 'active' : ''}`}><div className="vessel-mouth"/><div className="vessel-body"><span className="vessel-ring ring-one"/><span className="vessel-ring ring-two"/><span className="vessel-core">{busy ? <span className="processing-pulse"/> : <CloudUpload size={28} strokeWidth={1.3}/>}</span></div><div className="vessel-neck"/></div>
+          <div className="flow-line short"/>
+          <div className="flow-step step-intake"><span className="step-icon"><Sparkles size={20}/></span><span><strong>Intake & processing</strong><small>{staged.filter(x => ['intake', 'awaiting', 'uploading', 'submitted'].includes(x.stage)).length} files at intake</small></span></div>
+          <div className="branch-lines"><span/><span/><span/></div>
+          <div className="destination-grid"><div><span className="destination-symbol rose">F</span><strong>Faculty</strong><small>Verified results</small></div><div><span className="destination-symbol olive">D</span><strong>Department</strong><small>Verified results</small></div><div><span className="destination-symbol blue">S</span><strong>Students</strong><small>Verified results</small></div></div>
+        </div>
+        <div className="flow-foot"><LockKeyhole size={16}/><span>Files are routed only after the backend confirms their category.</span></div>
+      </section>
+      <section className="panel upload-right">
+        <div className="section-title"><div><h2>Batch status</h2><p>Every stage, clearly accounted for.</p></div></div>
+        <div className="batch-status-list"><StatusRow label="Ready to submit" count={staged.filter(x => x.stage === 'staged').length} tone="neutral"/><StatusRow label="At intake" count={staged.filter(x => ['intake', 'awaiting', 'uploading'].includes(x.stage)).length} tone="blue"/><StatusRow label="Submitted" count={staged.filter(x => x.stage === 'submitted').length} tone="green"/><StatusRow label="Action required" count={staged.filter(x => x.stage === 'failed').length} tone="amber"/></div>
+        <div className="inspector-note"><span><ShieldCheck size={19}/></span><strong>Honest processing status</strong><p>OCR, classification and extracted details appear only when your backend reports them. This preview does not invent results.</p></div>
+        <button className="text-button inspector-link" onClick={onBrowseArchive}>Browse sample archive <ChevronRight size={16}/></button>
+      </section>
     </div>
-    <div className="intake-actions"><div><button className="intake-add-button" disabled={running} onClick={() => inputRef.current?.click()}><CloudUpload size={17}/> Add documents</button><button className="intake-example-button" disabled={running || files.filter(item => item.phase !== 'sorted').length >= LIMIT} onClick={loadExamples}><FlaskConical size={16}/> Load sample batch</button>{staged.length > 0 && <button className="intake-clear-button" disabled={running} onClick={() => { setFiles(current => current.filter(item => item.phase === 'sorted')); setMessage('Staged documents cleared.') }}><Trash2 size={16}/> Clear staged</button>}</div><button className="intake-dump-button" disabled={!staged.length || running} onClick={() => void dump()}><ArrowDown size={18}/>{running ? 'Sorting batch…' : `Dump ${staged.length} document${staged.length === 1 ? '' : 's'}`}</button></div>
-    <div className="intake-status" role="status"><span className={running ? 'working' : ''}>{running ? <RotateCcw size={16}/> : sorted.length ? <Check size={16}/> : <Sparkles size={16}/>}</span><p>{message}</p><strong>{staged.length} staged · {sorted.length} collected</strong></div>
-    <div className="collection-heading"><div><div className="eyebrow">SORTED DESTINATIONS</div><h2>Collection containers</h2><p>Each arrived document appears in its assigned container.</p></div><span>{sorted.length} collected</span></div>
-    <div className="collection-grid">{GROUPS.map(group => { const collected = sorted.filter(item => item.destination === group.id); return <section key={group.id} className={`collection-bin bin-${group.id} ${landing === group.id ? 'is-landing' : ''}`} ref={element => { if (element) binRefs.current.set(group.id, element); else binRefs.current.delete(group.id) }}><div className="bin-top"><span className="bin-mark">{group.id === 'review' ? <ShieldAlert size={19}/> : group.mark}</span><span className="bin-count">{collected.length}</span></div><h3>{group.title}</h3><p>{group.subtitle}</p><div className="bin-contents">{collected.length ? collected.map(item => <div className="bin-file" key={item.id}><FileText size={16}/><span><strong title={item.file.name}>{item.file.name}</strong><small>{item.category}</small></span><Check size={14}/></div>) : <div className="bin-empty">Awaiting documents</div>}</div></section> })}</div>
-    <p className="intake-disclaimer"><FlaskConical size={15}/> Destinations in this preview come from filename-based dummy rules. Replace the demo classifier with backend results before using real document categories.</p>
-  </div>
+  </>
 }
+
+function StatusRow({ label, count, tone }: { label: string; count: number; tone: string }) { return <div className="status-row"><span className={`status-indicator ${tone}`}/><span>{label}</span><strong>{count}</strong></div> }
