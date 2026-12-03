@@ -62,13 +62,55 @@ function App() {
   }
 
   return <div className="app-shell">
-    <aside className={`sidebar ${menuOpen ? 'sidebar-open' : ''}`}>
-      <div className="brand"><span className="brand-mark"><span /></span><div><strong>folio</strong><small>DOCUMENT HUB</small></div><button className="mobile-close icon-button" aria-label="Close navigation" onClick={() => setMenuOpen(false)}><X size={19} /></button></div>
-      <div className="workspace-select"><span className="workspace-avatar">CS</span><span><strong>Computer Science</strong><small>Department workspace</small></span><ChevronDown size={15}/></div>
-      <div className="nav-label">WORKSPACE</div>
-      <nav aria-label="Main navigation">{NAV.filter(n => allowedViews.includes(n.label)).map(({ label, icon: Icon }) => <button key={label} className={`nav-item ${view === label ? 'active' : ''}`} onClick={() => navigate(label)}><Icon size={19} strokeWidth={1.8}/><span>{label}</span>{label === 'Needs review' && <span className="nav-count">3</span>}</button>)}</nav>
-      <div className="sidebar-bottom"><div className="nav-label">PREFERENCES</div><button className={`nav-item ${view === 'Settings' ? 'active' : ''}`} onClick={() => navigate('Settings')}><Settings2 size={19} strokeWidth={1.8}/><span>Settings</span></button><div className="profile"><div className="profile-avatar">OM</div><span><strong>Workspace preview</strong><small>{role} view</small></span><MoreHorizontal size={18}/></div></div>
-    </aside>
+    <div className="sidebar-slot">
+      <aside className={`sidebar ${menuOpen ? 'sidebar-open' : ''}`} aria-label="Sidebar navigation">
+        <div className="brand">
+          <span className="brand-mark"><span /></span>
+          <div className="brand-copy"><strong>folio</strong><small>DOCUMENT HUB</small></div>
+          <button className="mobile-close icon-button" aria-label="Close navigation" onClick={() => setMenuOpen(false)}><X size={19} /></button>
+        </div>
+        <div className="workspace-select" title="Computer Science — Department workspace">
+          <span className="workspace-avatar">CS</span>
+          <span><strong>Computer Science</strong><small>Department workspace</small></span>
+          <ChevronDown size={15}/>
+        </div>
+        <div className="nav-label"><span>WORKSPACE</span></div>
+        <nav aria-label="Main navigation">
+          {NAV.filter(n => allowedViews.includes(n.label)).map(({ label, icon: Icon }) => (
+            <button
+              key={label}
+              className={`nav-item ${view === label ? 'active' : ''}`}
+              title={label}
+              aria-label={label}
+              onClick={() => navigate(label)}
+            >
+              <Icon size={19} strokeWidth={1.8}/>
+              <span>{label}</span>
+              {label === 'Needs review' && <span className="nav-count">3</span>}
+            </button>
+          ))}
+        </nav>
+        <div className="nav-preferences">
+          <div className="nav-label"><span>PREFERENCES</span></div>
+          <button
+            className={`nav-item ${view === 'Settings' ? 'active' : ''}`}
+            title="Settings"
+            aria-label="Settings"
+            onClick={() => navigate('Settings')}
+          >
+            <Settings2 size={19} strokeWidth={1.8}/>
+            <span>Settings</span>
+          </button>
+        </div>
+        <div className="sidebar-bottom">
+          <div className="profile" title={`Workspace preview (${role} view)`}>
+            <div className="profile-avatar">OM</div>
+            <span><strong>Workspace preview</strong><small>{role} view</small></span>
+            <MoreHorizontal size={18}/>
+          </div>
+        </div>
+      </aside>
+    </div>
     {menuOpen && <button className="scrim" aria-label="Close navigation" onClick={() => setMenuOpen(false)}/>}
     <div className={`main-column ${view === 'Upload lab' ? 'upload-mode' : view === 'Related records' ? 'graph-mode' : ''}`}>
       <header className="topbar"><div className="breadcrumbs"><button className="mobile-menu icon-button" aria-label="Open navigation" onClick={() => setMenuOpen(true)}><Menu size={20}/></button><span>Workspace</span><ChevronRight size={15}/><strong>{view}</strong></div><div className="top-actions"><span className="preview-pill"><span/> INTERFACE PREVIEW</span><button className="icon-button top-help" aria-label="Help" onClick={() => setNotice('This is an interface preview with sample records.') }><CircleHelp size={19}/></button><button className="icon-button top-help" aria-label="Notifications" onClick={() => setNotice('No new notifications in this preview.')}><Bell size={19}/></button><div className="top-avatar">OM</div></div></header>
