@@ -874,18 +874,34 @@ def execute_claimed_job(
             retryable=True,
         )
     except ValueError as exc:
-        logger.warning("Processing value error job_id=%s: %s", job_id, exc)
-        handle_job_failure(
-            session_factory,
-            job_id=job_id,
-            version_id=version_id,
-            document_id=document_id,
-            lease_token=lease_token,
-            attempts=attempts,
-            error_code="INVALID_DOCUMENT_CONTENT",
-            error_message=str(exc)[:300] or "Document could not be processed",
-            retryable=False,
-        )
+        err_code = str(getattr(exc, "code", "") or "").strip().upper()
+        err_msg = str(getattr(exc, "message", "") or str(exc) or "Document could not be processed")
+        if err_code == "OCR_TIMEOUT":
+            logger.warning("Retryable intelligence timeout job_id=%s: %s", job_id, err_msg)
+            handle_job_failure(
+                session_factory,
+                job_id=job_id,
+                version_id=version_id,
+                document_id=document_id,
+                lease_token=lease_token,
+                attempts=attempts,
+                error_code=err_code,
+                error_message=err_msg,
+                retryable=True,
+            )
+        else:
+            logger.warning("Processing value error job_id=%s code=%s: %s", job_id, err_code or "INVALID_DOCUMENT_CONTENT", err_msg)
+            handle_job_failure(
+                session_factory,
+                job_id=job_id,
+                version_id=version_id,
+                document_id=document_id,
+                lease_token=lease_token,
+                attempts=attempts,
+                error_code=err_code or "INVALID_DOCUMENT_CONTENT",
+                error_message=err_msg[:300],
+                retryable=False,
+            )
     except Exception:
         logger.exception("Unexpected error processing job_id=%s", job_id)
         handle_job_failure(

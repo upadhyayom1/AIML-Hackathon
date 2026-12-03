@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import importlib.util
 import logging
+import shutil
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 import sqlalchemy as sa
 from fastapi import Depends, FastAPI, Request
@@ -111,11 +114,16 @@ def create_app() -> FastAPI:
         except Exception:
             db_ok = False
 
-        intelligence_ready = (
+        callables_ok = (
             get_intelligence_callable("process_document") is not None
             and get_intelligence_callable("embed_query") is not None
             and get_intelligence_callable("build_links") is not None
         )
+        tesseract_ok = shutil.which("tesseract") is not None
+        spacy_ok = importlib.util.find_spec("en_core_web_sm") is not None
+        model_root = Path(settings.model_dir)
+        minilm_ok = (model_root / "minilm" / "config.json").is_file() or (model_root / "config.json").is_file()
+        intelligence_ready = callables_ok and tesseract_ok and spacy_ok and minilm_ok
 
         payload = {
             "status": "ok" if db_ok else "degraded",
@@ -125,6 +133,12 @@ def create_app() -> FastAPI:
                 "active_jobs": active_jobs,
             },
             "intelligence_ready": intelligence_ready,
+            "intelligence_components": {
+                "module": callables_ok,
+                "tesseract": tesseract_ok,
+                "spacy_model": spacy_ok,
+                "minilm_model": minilm_ok,
+            },
         }
         return JSONResponse(status_code=200 if db_ok else 503, content=payload)
 

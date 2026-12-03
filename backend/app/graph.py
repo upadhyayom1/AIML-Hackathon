@@ -224,6 +224,41 @@ def persist_version_graph(
         else:
             entity_id = key_to_entity_id[key]
 
+        # If Harsh proposed an existing candidate as SUGGESTED (e.g., name + context without
+        # authoritative identifier merge), preserve them as distinct entities and link via
+        # POSSIBLE_SAME_AS SUGGESTED edge.
+        existing_id_raw = ent.get("existing_id")
+        if existing_id_raw is not None:
+            cand_id_str = str(existing_id_raw)
+            if cand_id_str in allowed_candidates and uuid.UUID(cand_id_str) != entity_id:
+                cand_uuid = uuid.UUID(cand_id_str)
+                possible_rel_id = db.execute(
+                    pg_insert(Relationship)
+                    .values(
+                        source_entity_id=entity_id,
+                        target_entity_id=cand_uuid,
+                        relation_type="POSSIBLE_SAME_AS",
+                    )
+                    .on_conflict_do_update(
+                        constraint="uq_relationships_edge",
+                        set_={"relation_type": Relationship.relation_type},
+                    )
+                    .returning(Relationship.id)
+                ).scalar_one()
+                db.execute(
+                    pg_insert(RelationshipEvidence)
+                    .values(
+                        relationship_id=possible_rel_id,
+                        version_id=version_id,
+                        page_number=int(ent["page_number"]),
+                        evidence=str(ent.get("evidence") or ""),
+                        confidence=min(float(ent["confidence"]), 0.84),
+                        status="SUGGESTED",
+                        is_user_assertion=is_user_assertion,
+                    )
+                    .on_conflict_do_nothing(constraint="uq_relationship_evidence_item")
+                )
+
         mention_stmt = (
             pg_insert(DocumentEntity)
             .values(

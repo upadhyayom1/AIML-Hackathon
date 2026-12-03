@@ -385,9 +385,13 @@ def _execute_search(
                 Document.student_roll.ilike(like_pat),
                 sa.cast(Document.metadata_json, sa.Text).ilike(like_pat),
                 (
-                    sa.and_(
-                        Document.document_date >= q_date_range[0],
-                        Document.document_date <= q_date_range[1],
+                    sa.or_(
+                        sa.and_(
+                            Document.document_date >= q_date_range[0],
+                            Document.document_date <= q_date_range[1],
+                        ),
+                        Document.metadata_json["document_date_partial"].astext
+                        == f"{q_date_range[0].year:04d}-{q_date_range[0].month:02d}",
                     )
                     if q_date_range is not None
                     else sa.false()
