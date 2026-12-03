@@ -1,0 +1,462 @@
+export const API_BASE = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/$/, '')
+
+export type UserRole = 'ADMIN' | 'STUDENT'
+
+export type AuthUser = {
+  id: string
+  username: string
+  display_name: string
+  role: UserRole
+  roll_number: string | null
+  active: boolean
+  created_at: string
+}
+
+export type LoginResponse = {
+  access_token: string
+  token_type: string
+  expires_in: number
+  user: AuthUser
+}
+
+export type HealthResponse = {
+  status: string
+  database: string
+  worker_queue: { queued_jobs: number; active_jobs: number }
+  intelligence_ready: boolean
+  intelligence_components: {
+    module: boolean
+    tesseract: boolean
+    spacy_model: boolean
+    minilm_model: boolean
+  }
+}
+
+export type VersionOut = {
+  id: string
+  document_id: string
+  version_number: number
+  original_filename: string
+  mime_type: string
+  size_bytes: number
+  sha256: string
+  uploaded_by: string
+  created_at: string
+  job_id: string | null
+  job_status: string | null
+}
+
+export type DocumentOut = {
+  id: string
+  owner_id: string
+  title: string
+  category: string
+  group: string
+  sensitivity: string
+  sensitivity_flags: unknown[]
+  status: string
+  review_reasons: unknown[]
+  classification_score: number | null
+  category_scores: Record<string, number>
+  classification_evidence: unknown[]
+  field_evidence: Record<string, unknown>
+  metadata: Record<string, unknown>
+  document_date: string | null
+  amount: string | null
+  reference_number: string | null
+  student_roll: string | null
+  active_version_id: string | null
+  pending_version_id: string | null
+  active_version: VersionOut | null
+  archived_at: string | null
+  student_visible: boolean
+  created_at: string
+  updated_at: string
+}
+
+export type DocumentListResponse = {
+  items: DocumentOut[]
+  total: number
+  limit: number
+  offset: number
+}
+
+export type JobOut = {
+  id: string
+  document_id: string
+  version_id: string
+  status: string
+  progress: number
+  document_status: string
+  error_code: string | null
+  error_message: string | null
+}
+
+export type PageEntity = {
+  entity_id: string
+  type: string
+  label: string
+  evidence: string
+  confidence: number
+  status: string
+}
+
+export type PageOut = {
+  document_id: string
+  version_id: string
+  page_number: intNumber
+  text: string
+  ocr_confidence: number | null
+  method: string
+  entities: PageEntity[]
+}
+type intNumber = number
+
+export type UploadItemResult = {
+  filename: string
+  document_id?: string
+  version_id?: string
+  job_id?: string
+  status: string
+  duplicate_warning?: boolean
+  duplicate_document_id?: string
+  error_code?: string
+  error_message?: string
+}
+
+export type SearchResultItem = {
+  document_id: string
+  title: string
+  category: string
+  group: string
+  sensitivity: string
+  status: string
+  student_roll: string | null
+  document_date: string | null
+  amount: string | null
+  reference_number: string | null
+  original_filename: string | null
+  matched_page: number | null
+  snippet: string | null
+  score: number
+  created_at: string
+}
+
+export type SearchResponse = {
+  items: SearchResultItem[]
+  total: number
+  limit: number
+  offset: number
+  semantic_requested: boolean
+  semantic_used: boolean
+  semantic_fallback: boolean
+  semantic_status: string
+  semantic_message: string | null
+}
+
+export type AuditLogOut = {
+  id: string
+  actor_id: string | null
+  actor_label: string
+  action: string
+  document_id: string | null
+  version_id: string | null
+  sensitivity_snapshot: string | null
+  details: Record<string, unknown>
+  created_at: string
+}
+
+export type AuditListResponse = {
+  items: AuditLogOut[]
+  total: number
+  limit: number
+  offset: number
+}
+
+export type GraphNodeOut = { id: string; type: string; label: string }
+export type GraphEvidenceOut = { document_id: string; page: number; text: string }
+export type GraphEdgeOut = {
+  id: string
+  source: string
+  target: string
+  type: string
+  confidence: number
+  status: string
+  evidence: GraphEvidenceOut[]
+}
+export type GraphResponse = { nodes: GraphNodeOut[]; edges: GraphEdgeOut[] }
+
+export type RelatedDocumentOut = {
+  document_id: string
+  title: string
+  category: string
+  group: string
+  document_date: string | null
+  shared_entities: {
+    id: string
+    type: string
+    label: string
+    page_number: number
+    evidence: string
+  }[]
+}
+
+export class ApiError extends Error {
+  status: number
+  code: string
+  payload: Record<string, unknown>
+
+  constructor(status: number, code: string, detail: string, payload: Record<string, unknown> = {}) {
+    super(detail)
+    this.status = status
+    this.code = code
+    this.payload = payload
+  }
+}
+
+function buildQuery(params: Record<string, string | number | boolean | undefined | null>) {
+  const sp = new URLSearchParams()
+  for (const [k, v] of Object.entries(params)) {
+    if (v !== undefined && v !== null && v !== '') sp.set(k, String(v))
+  }
+  const qs = sp.toString()
+  return qs ? `?${qs}` : ''
+}
+
+async function requestJson<T>(
+  path: string,
+  options: {
+    method?: string
+    token?: string
+    body?: unknown
+    formData?: FormData
+  } = {},
+): Promise<T> {
+  const headers: Record<string, string> = {}
+  if (options.token) headers.Authorization = `Bearer ${options.token}`
+  let body: BodyInit | undefined
+  if (options.formData) {
+    body = options.formData
+  } else if (options.body !== undefined) {
+    headers['Content-Type'] = 'application/json'
+    body = JSON.stringify(options.body)
+  }
+
+  const response = await fetch(`${API_BASE}${path}`, {
+    method: options.method || 'GET',
+    headers,
+    body,
+  })
+  const text = await response.text()
+  const data = text ? (JSON.parse(text) as Record<string, unknown>) : {}
+  if (!response.ok) {
+    const detail = typeof data.detail === 'string' ? data.detail : `Request failed (${response.status})`
+    const code = typeof data.code === 'string' ? data.code : 'REQUEST_FAILED'
+    throw new ApiError(response.status, code, detail, data)
+  }
+  return data as T
+}
+
+async function requestBlob(path: string, token: string): Promise<{ blob: Blob; filename: string | null }> {
+  const response = await fetch(`${API_BASE}${path}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  })
+  if (!response.ok) {
+    const text = await response.text().catch(() => '')
+    let parsed: Record<string, unknown> = {}
+    try {
+      parsed = text ? (JSON.parse(text) as Record<string, unknown>) : {}
+    } catch {
+      parsed = {}
+    }
+    const detail = typeof parsed.detail === 'string' ? parsed.detail : `Download failed (${response.status})`
+    const code = typeof parsed.code === 'string' ? parsed.code : 'DOWNLOAD_FAILED'
+    throw new ApiError(response.status, code, detail, parsed)
+  }
+  const disposition = response.headers.get('Content-Disposition') || ''
+  const match = /filename="([^"]+)"/i.exec(disposition)
+  return { blob: await response.blob(), filename: match ? match[1] : null }
+}
+
+export function triggerBlobDownload(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  link.click()
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+export const api = {
+  health: () => requestJson<HealthResponse>('/health'),
+
+  login: (username: string, password: string) =>
+    requestJson<LoginResponse>('/auth/login', { method: 'POST', body: { username, password } }),
+
+  signup: (payload: { username: string; password: string; display_name: string; roll_number: string }) =>
+    requestJson<LoginResponse>('/auth/signup', {
+      method: 'POST',
+      body: { ...payload, portal: 'STUDENT' },
+    }),
+
+  me: (token: string) => requestJson<AuthUser>('/auth/me', { token }),
+
+  listUsers: (token: string) => requestJson<AuthUser[]>('/users', { token }),
+
+  createUser: (
+    token: string,
+    payload: { username: string; password: string; display_name: string; role: UserRole; roll_number?: string | null; active?: boolean },
+  ) => requestJson<AuthUser>('/users', { method: 'POST', token, body: payload }),
+
+  updateUser: (
+    token: string,
+    userId: string,
+    payload: { display_name?: string; role?: UserRole; roll_number?: string | null; active?: boolean; password?: string },
+  ) => requestJson<AuthUser>(`/users/${encodeURIComponent(userId)}`, { method: 'PATCH', token, body: payload }),
+
+  uploadDocuments: async (token: string, files: File[], allowDuplicate = false): Promise<{ items: UploadItemResult[] }> => {
+    const formData = new FormData()
+    for (const file of files) formData.append('files', file)
+    if (allowDuplicate) formData.append('allow_duplicate', 'true')
+    const response = await fetch(`${API_BASE}/documents/upload${allowDuplicate ? '?allow_duplicate=true' : ''}`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      body: formData,
+    })
+    const data = await response.json().catch(() => ({}))
+    if (!response.ok && !Array.isArray(data?.items)) {
+      throw new ApiError(
+        response.status,
+        typeof data?.code === 'string' ? data.code : 'UPLOAD_FAILED',
+        typeof data?.detail === 'string' ? data.detail : `Upload failed (${response.status})`,
+        data,
+      )
+    }
+    return { items: Array.isArray(data?.items) ? data.items : [] }
+  },
+
+  getJob: (token: string, jobId: string) => requestJson<JobOut>(`/jobs/${encodeURIComponent(jobId)}`, { token }),
+
+  retryJob: (token: string, jobId: string) =>
+    requestJson<JobOut>(`/jobs/${encodeURIComponent(jobId)}/retry`, { method: 'POST', token }),
+
+  listDocuments: (
+    token: string,
+    params: {
+      category?: string
+      group?: string
+      status?: string
+      sensitivity?: string
+      student_roll?: string
+      include_archived?: boolean
+      limit?: number
+      offset?: number
+    } = {},
+  ) => requestJson<DocumentListResponse>(`/documents${buildQuery(params)}`, { token }),
+
+  getDocument: (token: string, docId: string, includeArchived = false) =>
+    requestJson<DocumentOut>(`/documents/${encodeURIComponent(docId)}${buildQuery({ include_archived: includeArchived || undefined })}`, { token }),
+
+  fetchDocumentFile: (token: string, docId: string, opts: { version_id?: string; download?: boolean } = {}) =>
+    requestBlob(`/documents/${encodeURIComponent(docId)}/file${buildQuery(opts)}`, token),
+
+  getDocumentPage: (token: string, docId: string, pageNumber: number, versionId?: string) =>
+    requestJson<PageOut>(`/documents/${encodeURIComponent(docId)}/pages/${pageNumber}${buildQuery({ version_id: versionId })}`, { token }),
+
+  updateMetadata: (
+    token: string,
+    docId: string,
+    payload: {
+      expected_updated_at: string
+      reason: string
+      title?: string
+      category?: string
+      student_roll?: string | null
+      document_date?: string | null
+      amount?: string | null
+      reference_number?: string | null
+      metadata?: Record<string, unknown>
+    },
+  ) => requestJson<DocumentOut>(`/documents/${encodeURIComponent(docId)}/metadata`, { method: 'PATCH', token, body: payload }),
+
+  reviewDocument: (
+    token: string,
+    docId: string,
+    payload: {
+      expected_updated_at: string
+      reason: string
+      status?: 'READY' | 'NEEDS_REVIEW'
+      category?: string
+      student_roll?: string | null
+      sensitivity?: string
+      clear_sensitivity_flags?: boolean
+      student_visible?: boolean
+    },
+  ) => requestJson<DocumentOut>(`/documents/${encodeURIComponent(docId)}/review`, { method: 'POST', token, body: payload }),
+
+  listVersions: (token: string, docId: string) =>
+    requestJson<VersionOut[]>(`/documents/${encodeURIComponent(docId)}/versions`, { token }),
+
+  uploadVersion: (token: string, docId: string, file: File) => {
+    const formData = new FormData()
+    formData.append('file', file)
+    return requestJson<{ filename: string; document_id: string; version_id: string; version_number: number; job_id: string; status: string }>(
+      `/documents/${encodeURIComponent(docId)}/versions`,
+      { method: 'POST', token, formData },
+    )
+  },
+
+  deleteVersion: (token: string, docId: string, versionId: string) =>
+    requestJson<{ deleted_version_id: string; document_id: string }>(
+      `/documents/${encodeURIComponent(docId)}/versions/${encodeURIComponent(versionId)}`,
+      { method: 'DELETE', token },
+    ),
+
+  archiveDocument: (token: string, docId: string) =>
+    requestJson<DocumentOut>(`/documents/${encodeURIComponent(docId)}/archive`, { method: 'POST', token }),
+
+  restoreDocument: (token: string, docId: string) =>
+    requestJson<DocumentOut>(`/documents/${encodeURIComponent(docId)}/restore`, { method: 'POST', token }),
+
+  deleteDocument: (token: string, docId: string, reason: string) =>
+    requestJson<{ deleted_document_id: string; deleted_versions: number }>(
+      `/documents/${encodeURIComponent(docId)}`,
+      { method: 'DELETE', token, body: { confirm: true, reason } },
+    ),
+
+  search: (
+    token: string,
+    params: {
+      q?: string
+      category?: string
+      group?: string
+      date_from?: string
+      date_to?: string
+      roll?: string
+      filename?: string
+      reference_number?: string
+      status?: string
+      semantic?: boolean
+      sort?: string
+      limit?: number
+      offset?: number
+    } = {},
+  ) => requestJson<SearchResponse>(`/search${buildQuery(params)}`, { token }),
+
+  exportSearchCsv: (token: string, params: Record<string, string | number | boolean | undefined> = {}) =>
+    requestBlob(`/search/export${buildQuery(params)}`, token),
+
+  listAuditLogs: (
+    token: string,
+    params: { action?: string; document_id?: string; actor_id?: string; date_from?: string; date_to?: string; limit?: number; offset?: number } = {},
+  ) => requestJson<AuditListResponse>(`/audit${buildQuery(params)}`, { token }),
+
+  exportAuditCsv: (token: string, params: Record<string, string | undefined> = {}) =>
+    requestBlob(`/audit/export${buildQuery(params)}`, token),
+
+  getGraph: (token: string, params: { document_id?: string; depth?: number; max_nodes?: number } = {}) =>
+    requestJson<GraphResponse>(`/graph${buildQuery(params)}`, { token }),
+
+  getRelatedDocuments: (token: string, docId: string, limit = 20) =>
+    requestJson<RelatedDocumentOut[]>(`/documents/${encodeURIComponent(docId)}/related${buildQuery({ limit })}`, { token }),
+}

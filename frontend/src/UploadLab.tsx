@@ -1,24 +1,87 @@
-import { useRef, useState } from 'react'
-import { ChevronRight, CloudUpload, FileImage, FileText, Layers, LockKeyhole, ShieldCheck, X } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { ChevronRight, CloudUpload, FileImage, FileText, LockKeyhole, RotateCcw, ShieldCheck, Sparkles, X } from 'lucide-react'
+import { api, ApiError } from './api'
 
-type Stage = 'staged' | 'intake' | 'awaiting' | 'uploading' | 'submitted' | 'failed'
-type Staged = { id: string; file: File; stage: Stage; error?: string }
-
-const formatBytes = (bytes: number) => bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / (1024 * 1024)).toFixed(1)} MB`
-const defaultApiBase = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/$/, '')
-
-type UploadLabProps = {
-  apiBase?: string
-  token?: string
-  onNotice?: (message: string) => void
-  onBrowseArchive?: () => void
+type Stage = 'staged' | 'intake' | 'uploading' | 'processing' | 'completed' | 'failed'
+type Staged = {
+  id: string
+  file: File
+  stage: Stage
+  documentId?: string
+  jobId?: string
+  jobStatus?: string
+  documentStatus?: string
+  progress?: number
+  error?: string
 }
 
-export default function UploadLab({ apiBase = defaultApiBase, token = '', onNotice, onBrowseArchive }: UploadLabProps) {
+const formatBytes = (bytes: number) => bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+
+type UploadLabProps = {
+  token: string
+  onNotice?: (message: string) => void
+  onBrowseArchive?: () => void
+  onOpenDocument?: (docId: string) => void
+  onJobCompleted?: () => void
+}
+
+export default function UploadLab({ token, onNotice, onBrowseArchive, onOpenDocument, onJobCompleted }: UploadLabProps) {
   const [staged, setStaged] = useState<Staged[]>([])
   const [dragging, setDragging] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [allowDuplicate, setAllowDuplicate] = useState(false)
   const fileInput = useRef<HTMLInputElement>(null)
+
+  const activeJobs = staged.filter(item => item.stage === 'processing' && item.jobId)
+
+  useEffect(() => {
+    if (!token || !activeJobs.length) return
+    let cancelled = false
+
+    const poll = async () => {
+      for (const item of activeJobs) {
+        if (!item.jobId || cancelled) continue
+        try {
+          const job = await api.getJob(token, item.jobId)
+          if (cancelled) return
+          if (job.status === 'COMPLETED') {
+            setStaged(curr => curr.map(x => x.id === item.id ? {
+              ...x,
+              stage: 'completed',
+              jobStatus: job.status,
+              documentStatus: job.document_status,
+              progress: 100,
+            } : x))
+            onJobCompleted?.()
+          } else if (job.status === 'FAILED') {
+            setStaged(curr => curr.map(x => x.id === item.id ? {
+              ...x,
+              stage: 'failed',
+              jobStatus: job.status,
+              documentStatus: job.document_status,
+              progress: job.progress,
+              error: job.error_message || job.error_code || 'Processing failed',
+            } : x))
+          } else {
+            setStaged(curr => curr.map(x => x.id === item.id ? {
+              ...x,
+              jobStatus: job.status,
+              documentStatus: job.document_status,
+              progress: job.progress,
+            } : x))
+          }
+        } catch {
+          // Keep polling on transient network errors
+        }
+      }
+    }
+
+    const timer = window.setInterval(() => { void poll() }, 1200)
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+    }
+  }, [token, activeJobs.map(j => `${j.id}:${j.jobId}`).join(','), onJobCompleted])
 
   function addFiles(list: FileList | File[]) {
     const files = Array.from(list)
@@ -34,97 +97,162 @@ export default function UploadLab({ apiBase = defaultApiBase, token = '', onNoti
   }
 
   async function dumpDocuments() {
-    const batch = staged.filter(item => item.stage === 'staged' || item.stage === 'failed' || item.stage === 'awaiting')
+    const batch = staged.filter(item => item.stage === 'staged' || item.stage === 'failed')
     if (!batch.length || busy) return
     setBusy(true)
-    setStaged(current => current.map(item => batch.some(b => b.id === item.id) ? { ...item, stage: 'intake' } : item))
+    setStaged(current => current.map(item => batch.some(b => b.id === item.id) ? { ...item, stage: 'intake', error: undefined } : item))
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    if (!reduced) await new Promise(resolve => window.setTimeout(resolve, 820))
-    if (!apiBase || !token) {
-      setStaged(current => current.map(item => batch.some(b => b.id === item.id) ? { ...item, stage: 'awaiting' } : item))
-      onNotice?.('Files are staged locally. Sign in with a Department Admin session to submit them.')
-      setBusy(false)
-      return
-    }
+    if (!reduced) await new Promise(resolve => window.setTimeout(resolve, 650))
+
     try {
       setStaged(current => current.map(x => batch.some(b => b.id === x.id) ? { ...x, stage: 'uploading' } : x))
-      const body = new FormData()
-      for (const item of batch) body.append('files', item.file)
-      const response = await fetch(`${apiBase}/documents/upload`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
-        body,
-      })
-      const payload = await response.json().catch(() => ({}))
-      if (!response.ok && !Array.isArray(payload?.items)) {
-        throw new Error(typeof payload?.detail === 'string' ? payload.detail : `Upload failed (${response.status})`)
-      }
-      const resultItems: Array<{ filename?: string; status?: string; error_message?: string }> = Array.isArray(payload?.items) ? payload.items : []
-      let submittedCount = 0
+      const payload = await api.uploadDocuments(token, batch.map(b => b.file), allowDuplicate)
+      let queuedCount = 0
       let failedCount = 0
       setStaged(current => current.map(item => {
         const batchIdx = batch.findIndex(b => b.id === item.id)
         if (batchIdx === -1) return item
-        const entry = resultItems[batchIdx]
-        if (entry?.status === 'QUEUED') {
-          submittedCount++
-          return { ...item, stage: 'submitted', error: undefined }
+        const entry = payload.items[batchIdx]
+        if (entry?.status === 'QUEUED' && entry.job_id) {
+          queuedCount++
+          return {
+            ...item,
+            stage: 'processing',
+            documentId: entry.document_id,
+            jobId: entry.job_id,
+            jobStatus: entry.status,
+            progress: 5,
+            error: entry.duplicate_warning ? 'Duplicate warning (accepted)' : undefined,
+          }
         }
         failedCount++
-        return { ...item, stage: 'failed', error: entry?.error_message || payload?.detail || 'Upload failed' }
+        return {
+          ...item,
+          stage: 'failed',
+          error: entry?.error_message || 'Upload rejected',
+        }
       }))
-      if (submittedCount && !failedCount) {
-        onNotice?.(`${submittedCount} file${submittedCount === 1 ? '' : 's'} queued for OCR and classification.`)
-      } else if (submittedCount && failedCount) {
-        onNotice?.(`${submittedCount} queued, ${failedCount} rejected. Check failed items to retry.`)
+      if (queuedCount && !failedCount) {
+        onNotice?.(`${queuedCount} file${queuedCount === 1 ? '' : 's'} queued for OCR and classification.`)
+      } else if (queuedCount && failedCount) {
+        onNotice?.(`${queuedCount} queued, ${failedCount} rejected.`)
       } else {
-        onNotice?.(typeof payload?.detail === 'string' ? payload.detail : 'Upload rejected by server.')
+        onNotice?.('Upload rejected by server.')
       }
     } catch (error) {
-      setStaged(current => current.map(x => batch.some(b => b.id === x.id) ? { ...x, stage: 'failed', error: String(error) } : x))
-      onNotice?.('Unable to submit batch. Please check the connection and retry.')
-    } finally { setBusy(false) }
+      const msg = error instanceof ApiError ? error.message : 'Could not upload the batch.'
+      setStaged(current => current.map(x => batch.some(b => b.id === x.id) ? { ...x, stage: 'failed', error: msg } : x))
+      onNotice?.(msg)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function handleRetryJob(item: Staged) {
+    if (!item.jobId) return
+    try {
+      const job = await api.retryJob(token, item.jobId)
+      setStaged(curr => curr.map(x => x.id === item.id ? {
+        ...x,
+        stage: 'processing',
+        jobStatus: job.status,
+        progress: job.progress,
+        error: undefined,
+      } : x))
+      onNotice?.(`Retrying ${item.file.name}...`)
+    } catch (err) {
+      onNotice?.(err instanceof ApiError ? err.message : 'Could not retry job.')
+    }
+  }
+
+  const readyToSubmitCount = staged.filter(x => x.stage === 'staged' || (x.stage === 'failed' && !x.jobId)).length
+  const processingCount = staged.filter(x => ['intake', 'uploading', 'processing'].includes(x.stage)).length
+  const completedCount = staged.filter(x => x.stage === 'completed').length
+  const failedCount = staged.filter(x => x.stage === 'failed').length
+
+  function stageLabel(item: Staged) {
+    if (item.stage === 'completed') return `${item.documentStatus === 'NEEDS_REVIEW' ? 'Needs review' : 'Ready'} · 100%`
+    if (item.stage === 'processing') return `${item.jobStatus || 'QUEUED'} · ${item.progress ?? 0}%`
+    if (item.stage === 'uploading') return 'Uploading'
+    if (item.stage === 'intake') return 'Entering intake'
+    if (item.stage === 'failed') return item.error || 'Failed — retry available'
+    return 'Ready to submit'
   }
 
   return <>
-    <div className="page-heading compact"><div><div className="eyebrow">DOCUMENT PROCESSING</div><h1>Upload lab</h1><p>Upload documents for OCR extraction, classification, and archive routing.</p></div><span className="surface-chip"><span className="chip-dot" /> {apiBase ? 'Service connected' : 'Intake ready'}</span></div>
+    <div className="page-heading compact">
+      <div><div className="eyebrow">DOCUMENT PROCESSING</div><h1>Upload lab</h1><p>Bring documents in. Follow each file from intake through OCR, classification, and indexing.</p></div>
+      <span className="surface-chip"><span className="chip-dot"/> Worker pipeline connected</span>
+    </div>
     <div className="upload-layout">
       <section className="panel upload-left">
         <div className="section-title"><div><h2>New batch</h2><p>PDF, PNG, JPG, TIFF or WEBP · 25 MB each</p></div></div>
-        <input ref={fileInput} className="visually-hidden" type="file" multiple accept=".pdf,.png,.jpg,.jpeg,.tif,.tiff,.webp" onChange={e => { if (e.target.files) addFiles(e.target.files); e.target.value = '' }} />
+        <input ref={fileInput} className="visually-hidden" type="file" multiple accept=".pdf,.png,.jpg,.jpeg,.tif,.tiff,.webp" onChange={e => { if (e.target.files) addFiles(e.target.files); e.target.value = '' }}/>
         <div className={`dropzone ${dragging ? 'dragging' : ''}`} onDragOver={e => { e.preventDefault(); setDragging(true) }} onDragLeave={() => setDragging(false)} onDrop={e => { e.preventDefault(); setDragging(false); if (e.dataTransfer.files) addFiles(e.dataTransfer.files) }}>
-          <span className="dropzone-icon"><CloudUpload size={26} strokeWidth={1.7} /></span>
+          <span className="dropzone-icon"><CloudUpload size={26} strokeWidth={1.7}/></span>
           <strong>Drop your files here</strong>
           <p>or choose documents from your device</p>
           <button className="secondary-button" onClick={() => fileInput.current?.click()}>Browse files</button>
         </div>
+        <label className="checkbox-inline" style={{ marginTop: 14 }}>
+          <input type="checkbox" checked={allowDuplicate} onChange={e => setAllowDuplicate(e.target.checked)}/>
+          <span>Allow duplicate content uploads</span>
+        </label>
         <div className="manifest-head"><strong>Batch manifest</strong><span>{staged.length} files</span></div>
-        <div className="manifest">{staged.length ? staged.map(item => <div className="manifest-item" key={item.id}><span className="file-icon">{/\.(png|jpe?g|webp|tiff?)$/i.test(item.file.name) ? <FileImage size={20} /> : <FileText size={20} />}</span><span className="manifest-name"><strong title={item.file.name}>{item.file.name}</strong><small>{formatBytes(item.file.size)} · {item.stage === 'awaiting' ? 'Queued for OCR' : item.stage === 'submitted' ? 'Submitted' : item.stage === 'uploading' ? 'Uploading' : item.stage === 'intake' ? 'Entering intake' : item.stage === 'failed' ? 'Failed — retry available' : 'Ready to submit'}</small></span>{item.stage === 'staged' || item.stage === 'awaiting' || item.stage === 'failed' ? <button className="small-icon" aria-label={`Remove ${item.file.name}`} onClick={() => setStaged(current => current.filter(x => x.id !== item.id))}><X size={17} /></button> : <span className={`status-dot ${item.stage}`} />}</div>) : <div className="empty-manifest">Selected files will appear here.</div>}</div>
-        <button className="primary-button dump-button" disabled={!staged.some(x => x.stage === 'staged' || x.stage === 'failed' || x.stage === 'awaiting') || busy} onClick={() => void dumpDocuments()}><CloudUpload size={18} /> {busy ? 'Preparing batch…' : `Submit ${staged.filter(x => x.stage === 'staged' || x.stage === 'failed' || x.stage === 'awaiting').length} document${staged.filter(x => x.stage === 'staged' || x.stage === 'failed' || x.stage === 'awaiting').length === 1 ? '' : 's'}`}</button>
+        <div className="manifest">
+          {staged.length ? staged.map(item => (
+            <div className="manifest-item" key={item.id}>
+              <span className="file-icon">{/\.(png|jpe?g|webp|tiff?)$/i.test(item.file.name) ? <FileImage size={20}/> : <FileText size={20}/>}</span>
+              <span className="manifest-name">
+                <strong title={item.file.name}>{item.file.name}</strong>
+                <small>{formatBytes(item.file.size)} · {stageLabel(item)}</small>
+              </span>
+              {item.stage === 'completed' && item.documentId && onOpenDocument && (
+                <button className="text-button" onClick={() => onOpenDocument(item.documentId!)}>Open</button>
+              )}
+              {item.stage === 'failed' && item.jobId && (
+                <button className="small-icon" aria-label={`Retry ${item.file.name}`} title="Retry processing job" onClick={() => void handleRetryJob(item)}><RotateCcw size={16}/></button>
+              )}
+              {(item.stage === 'staged' || item.stage === 'failed') ? (
+                <button className="small-icon" aria-label={`Remove ${item.file.name}`} onClick={() => setStaged(current => current.filter(x => x.id !== item.id))}><X size={17}/></button>
+              ) : (
+                <span className={`status-dot ${item.stage === 'processing' ? 'uploading' : item.stage}`}/>
+              )}
+            </div>
+          )) : <div className="empty-manifest">Selected files will appear here.</div>}
+        </div>
+        <button className="primary-button dump-button" disabled={!staged.some(x => x.stage === 'staged' || (x.stage === 'failed' && !x.jobId)) || busy} onClick={() => void dumpDocuments()}>
+          <CloudUpload size={18}/> {busy ? 'Uploading batch…' : `Upload ${readyToSubmitCount} document${readyToSubmitCount === 1 ? '' : 's'}`}
+        </button>
       </section>
       <section className="panel funnel-panel">
-        <div className="funnel-head"><div><span className="eyebrow">INGESTION PIPELINE</span><h2>Processing flow</h2></div><span className="scene-mode">Intake view</span></div>
+        <div className="funnel-head"><div><span className="eyebrow">LIVE WORKSPACE</span><h2>Processing flow</h2></div><span className="scene-mode">{processingCount ? 'Worker active' : 'Idle'}</span></div>
         <div className="flow-stage">
-          <div className="flow-dots"><span /><span /><span /><span /><span /></div>
-          {busy && staged.filter(x => x.stage === 'intake').slice(0, 3).map((item, index) => <span className="flying-document" style={{ animationDelay: `${index * 110}ms` }} key={item.id}><FileText size={16} /></span>)}
-          <div className="flow-step step-staged"><span className="step-icon"><FileText size={20} /></span><span><strong>Staged documents</strong><small>{staged.filter(x => x.stage === 'staged').length} ready</small></span></div>
-          <div className="flow-line" />
-          <div className={`intake-vessel ${busy ? 'active' : ''}`}><div className="vessel-mouth" /><div className="vessel-body"><span className="vessel-ring ring-one" /><span className="vessel-ring ring-two" /><span className="vessel-core">{busy ? <span className="processing-pulse" /> : <CloudUpload size={28} strokeWidth={1.3} />}</span></div><div className="vessel-neck" /></div>
-          <div className="flow-line short" />
-          <div className="flow-step step-intake"><span className="step-icon"><Layers size={20} /></span><span><strong>Intake &amp; processing</strong><small>{staged.filter(x => ['intake', 'awaiting', 'uploading', 'submitted'].includes(x.stage)).length} files at intake</small></span></div>
-          <div className="branch-lines"><span /><span /><span /></div>
-          <div className="destination-grid"><div><span className="destination-symbol rose">F</span><strong>Faculty</strong><small>Indexed archive</small></div><div><span className="destination-symbol olive">D</span><strong>Department</strong><small>Indexed archive</small></div><div><span className="destination-symbol blue">S</span><strong>Students</strong><small>Indexed archive</small></div></div>
+          <div className="flow-dots"><span/><span/><span/><span/><span/></div>
+          {(busy || processingCount > 0) && staged.filter(x => x.stage === 'intake' || x.stage === 'processing').slice(0, 3).map((item, index) => <span className="flying-document" style={{ animationDelay: `${index * 110}ms` }} key={item.id}><FileText size={16}/></span>)}
+          <div className="flow-step step-staged"><span className="step-icon"><FileText size={20}/></span><span><strong>Staged documents</strong><small>{readyToSubmitCount} ready</small></span></div>
+          <div className="flow-line"/>
+          <div className={`intake-vessel ${busy || processingCount > 0 ? 'active' : ''}`}><div className="vessel-mouth"/><div className="vessel-body"><span className="vessel-ring ring-one"/><span className="vessel-ring ring-two"/><span className="vessel-core">{busy || processingCount > 0 ? <span className="processing-pulse"/> : <CloudUpload size={28} strokeWidth={1.3}/>}</span></div><div className="vessel-neck"/></div>
+          <div className="flow-line short"/>
+          <div className="flow-step step-intake"><span className="step-icon"><Sparkles size={20}/></span><span><strong>Intake & processing</strong><small>{processingCount} running · {completedCount} finished</small></span></div>
+          <div className="branch-lines"><span/><span/><span/></div>
+          <div className="destination-grid"><div><span className="destination-symbol rose">F</span><strong>Faculty</strong><small>Verified results</small></div><div><span className="destination-symbol olive">D</span><strong>Department</strong><small>Verified results</small></div><div><span className="destination-symbol blue">S</span><strong>Students</strong><small>Verified results</small></div></div>
         </div>
-        <div className="flow-foot"><LockKeyhole size={16} /><span>Documents are routed after OCR extraction and category verification.</span></div>
+        <div className="flow-foot"><LockKeyhole size={16}/><span>Files are routed only after the backend worker extracts text, classifies, and commits results.</span></div>
       </section>
       <section className="panel upload-right">
-        <div className="section-title"><div><h2>Batch status</h2><p>Stage counts for the current batch.</p></div></div>
-        <div className="batch-status-list"><StatusRow label="Ready to submit" count={staged.filter(x => x.stage === 'staged').length} tone="neutral" /><StatusRow label="At intake" count={staged.filter(x => ['intake', 'awaiting', 'uploading'].includes(x.stage)).length} tone="blue" /><StatusRow label="Submitted" count={staged.filter(x => x.stage === 'submitted').length} tone="green" /><StatusRow label="Action required" count={staged.filter(x => x.stage === 'failed').length} tone="amber" /></div>
-        <div className="inspector-note"><span><ShieldCheck size={19} /></span><strong>Verification &amp; routing</strong><p>Uploaded documents undergo OCR extraction, metadata indexing, and role-based classification before entering the archive.</p></div>
-        <button className="text-button inspector-link" onClick={onBrowseArchive}>Browse document archive <ChevronRight size={16} /></button>
+        <div className="section-title"><div><h2>Batch status</h2><p>Live job queue telemetry.</p></div></div>
+        <div className="batch-status-list">
+          <StatusRow label="Ready to upload" count={readyToSubmitCount} tone="neutral"/>
+          <StatusRow label="Processing" count={processingCount} tone="blue"/>
+          <StatusRow label="Completed" count={completedCount} tone="green"/>
+          <StatusRow label="Action required" count={failedCount} tone="amber"/>
+        </div>
+        <div className="inspector-note"><span><ShieldCheck size={19}/></span><strong>Backend pipeline</strong><p>Each accepted file creates a document &amp; worker job. Polling `/api/jobs/:id` updates OCR, classification, and review state automatically.</p></div>
+        <button className="text-button inspector-link" onClick={onBrowseArchive}>Browse archive <ChevronRight size={16}/></button>
       </section>
     </div>
   </>
 }
 
-function StatusRow({ label, count, tone }: { label: string; count: number; tone: string }) { return <div className="status-row"><span className={`status-indicator ${tone}`} /><span>{label}</span><strong>{count}</strong></div> }
+function StatusRow({ label, count, tone }: { label: string; count: number; tone: string }) { return <div className="status-row"><span className={`status-indicator ${tone}`}/><span>{label}</span><strong>{count}</strong></div> }

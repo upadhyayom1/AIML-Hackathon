@@ -173,6 +173,31 @@
   background-size: 22px 22px;
 }
 
+.kg-empty-state {
+  height: 100%;
+  min-height: 360px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 24px;
+  color: #6b7d70;
+}
+
+.kg-empty-state strong {
+  font-family: Manrope, sans-serif;
+  font-size: 16px;
+  color: #24312b;
+}
+
+.kg-empty-state p {
+  font-size: 13px;
+  max-width: 380px;
+  margin: 8px 0 0;
+  line-height: 1.5;
+}
+
 .kg-world {
   position: relative;
 }

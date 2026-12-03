@@ -1,89 +1,124 @@
-import { useMemo, useState } from 'react'
-import { ChevronRight, FileText, Focus, Minus, Plus, Search, UserRound, Workflow, X } from 'lucide-react'
+import { useEffect, useMemo, useState } from 'react'
+import { ChevronRight, FileText, Focus, Minus, Plus, RefreshCw, Search, UserRound, Workflow, X } from 'lucide-react'
+import { api, ApiError, type GraphEdgeOut, type GraphNodeOut } from './api'
 import './knowledge-graph.css'
 
 type Kind = 'document' | 'person' | 'project'
-type Node = { id: string; kind: Kind; title: string; subtitle: string; x: number; y: number; filename?: string }
-type Edge = { from: string; to: string; label: string }
+type LayoutNode = GraphNodeOut & { kind: Kind; x: number; y: number }
 
-const nodes: Node[] = [
-  { id: 'grant', kind: 'document', title: 'AI Research Grant', subtitle: 'Grant sanction · PDF', filename: 'AI Research Grant Sanction.pdf', x: 215, y: 165 },
-  { id: 'patent', kind: 'document', title: 'IoT Sensor Patent', subtitle: 'Patent · PDF', filename: 'Patent Application — IoT Sensor.pdf', x: 800, y: 160 },
-  { id: 'meera', kind: 'person', title: 'Dr. Meera Shah', subtitle: 'Faculty', x: 120, y: 330 },
-  { id: 'vision', kind: 'project', title: 'Vision Lab', subtitle: 'Research project', x: 500, y: 315 },
-  { id: 'menon', kind: 'person', title: 'Prof. A. Menon', subtitle: 'Faculty', x: 880, y: 330 },
-  { id: 'report', kind: 'document', title: 'Vision Lab Report', subtitle: 'Project report · PDF', filename: 'Project Report — Vision Lab.pdf', x: 255, y: 500 },
-  { id: 'aarav', kind: 'person', title: 'Aarav Patel', subtitle: 'Student', x: 535, y: 510 },
-  { id: 'internship', kind: 'document', title: 'Aarav Internship', subtitle: 'Certificate · PDF', filename: 'Internship Certificate — Aarav.pdf', x: 815, y: 500 },
-]
+const kindLabel: Record<Kind, string> = { document: 'Artifact', person: 'Person', project: 'Entity' }
 
-const edges: Edge[] = [
-  { from: 'grant', to: 'vision', label: 'funds' },
-  { from: 'grant', to: 'meera', label: 'awarded to' },
-  { from: 'meera', to: 'vision', label: 'leads' },
-  { from: 'patent', to: 'vision', label: 'resulted from' },
-  { from: 'patent', to: 'menon', label: 'invented by' },
-  { from: 'menon', to: 'vision', label: 'collaborates on' },
-  { from: 'report', to: 'vision', label: 'documents' },
-  { from: 'report', to: 'aarav', label: 'authored by' },
-  { from: 'aarav', to: 'vision', label: 'contributes to' },
-  { from: 'internship', to: 'aarav', label: 'certifies' },
-]
+function classifyKind(entityType: string): Kind {
+  const t = entityType.toUpperCase()
+  if (t === 'STUDENT' || t === 'FACULTY' || t === 'PERSON') return 'person'
+  if (t === 'PAPER' || t === 'PATENT' || t === 'GRANT') return 'document'
+  return 'project'
+}
 
-const nodeById = new Map(nodes.map(node => [node.id, node]))
-const kindLabel: Record<Kind, string> = { document: 'Document', person: 'Person', project: 'Project' }
+function layoutNodes(rawNodes: GraphNodeOut[]): LayoutNode[] {
+  const n = rawNodes.length
+  if (!n) return []
+  if (n === 1) {
+    return [{ ...rawNodes[0], kind: classifyKind(rawNodes[0].type), x: 500, y: 300 }]
+  }
+  const cx = 500
+  const cy = 300
+  const rx = n <= 6 ? 290 : 370
+  const ry = n <= 6 ? 175 : 215
+  return rawNodes.map((node, index) => {
+    const angle = (index / n) * Math.PI * 2 - Math.PI / 2
+    const ringFactor = n > 10 && index % 2 === 1 ? 0.62 : 1
+    return {
+      ...node,
+      kind: classifyKind(node.type),
+      x: Math.round(cx + Math.cos(angle) * rx * ringFactor),
+      y: Math.round(cy + Math.sin(angle) * ry * ringFactor),
+    }
+  })
+}
 
-function curve(edge: Edge) {
-  const a = nodeById.get(edge.from)!
-  const b = nodeById.get(edge.to)!
+function curve(a: LayoutNode, b: LayoutNode) {
   const middle = (a.x + b.x) / 2
   return `M ${a.x} ${a.y} C ${middle} ${a.y}, ${middle} ${b.y}, ${b.x} ${b.y}`
 }
 
-function getRelatedData(nodeId: string) {
-  const nodeEdges = edges.filter(edge => edge.from === nodeId || edge.to === nodeId)
-  const neighborIds = new Set(nodeEdges.map(edge => (edge.from === nodeId ? edge.to : edge.from)))
-  const relatedDocuments = nodes
-    .filter(node => node.kind === 'document' && node.id !== nodeId)
-    .map(node => {
-      const direct = edges.find(edge => (edge.from === nodeId && edge.to === node.id) || (edge.to === nodeId && edge.from === node.id))
-      if (direct) return { node, via: direct.label }
-      const via = edges.find(edge => (edge.from === node.id && neighborIds.has(edge.to)) || (edge.to === node.id && neighborIds.has(edge.from)))
-      if (!via) return null
-      const shared = nodeById.get(via.from === node.id ? via.to : via.from)!
-      return { node, via: `Via ${shared.title}` }
-    })
-    .filter((result): result is { node: Node; via: string } => result !== null)
-
-  return { nodeEdges, neighborIds, relatedDocuments }
-}
-
-function cardPlacement(node: Node) {
-  const horizontal = node.x > 650 ? 'place-left' : 'place-right'
-  const vertical = node.y > 420 ? 'align-bottom' : node.y < 220 ? 'align-top' : 'align-mid'
+function cardPlacement(node: LayoutNode) {
+  const horizontal = node.x > 620 ? 'place-left' : 'place-right'
+  const vertical = node.y > 410 ? 'align-bottom' : node.y < 210 ? 'align-top' : 'align-mid'
   return `${horizontal} ${vertical}`
 }
 
-export default function KnowledgeGraph({ onOpenDocument }: { onOpenDocument: (filename: string) => void }) {
-  const [selectedId, setSelectedId] = useState<string | null>('vision')
+type KnowledgeGraphProps = {
+  token: string
+  onOpenDocumentId: (docId: string) => void
+  onNotice?: (message: string) => void
+}
+
+export default function KnowledgeGraph({ token, onOpenDocumentId, onNotice }: KnowledgeGraphProps) {
+  const [rawNodes, setRawNodes] = useState<GraphNodeOut[]>([])
+  const [edges, setEdges] = useState<GraphEdgeOut[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [selectedId, setSelectedId] = useState<string | null>(null)
   const [hoveredId, setHoveredId] = useState<string | null>(null)
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState<Kind | 'all'>('all')
   const [zoom, setZoom] = useState(1)
+  const [reloadTick, setReloadTick] = useState(0)
+
+  useEffect(() => {
+    let cancelled = false
+    setLoading(true)
+    setError('')
+    api.getGraph(token, { depth: 2, max_nodes: 100 })
+      .then(res => {
+        if (cancelled) return
+        setRawNodes(res.nodes)
+        setEdges(res.edges)
+        setSelectedId(res.nodes[0]?.id ?? null)
+      })
+      .catch(err => {
+        if (cancelled) return
+        const msg = err instanceof ApiError ? err.message : 'Unable to load knowledge graph.'
+        setError(msg)
+        onNotice?.(msg)
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false)
+      })
+    return () => { cancelled = true }
+  }, [token, reloadTick])
+
+  const nodes = useMemo(() => layoutNodes(rawNodes), [rawNodes])
+  const nodeById = useMemo(() => new Map(nodes.map(n => [n.id, n])), [nodes])
 
   const activeId = hoveredId ?? selectedId
-  const activeData = useMemo(() => (activeId ? getRelatedData(activeId) : null), [activeId])
+  const activeEdges = useMemo(
+    () => (activeId ? edges.filter(e => e.source === activeId || e.target === activeId) : []),
+    [edges, activeId],
+  )
+  const neighborIds = useMemo(() => {
+    const ids = new Set<string>()
+    for (const e of activeEdges) {
+      ids.add(e.source === activeId ? e.target : e.source)
+    }
+    return ids
+  }, [activeEdges, activeId])
+
   const matchIds = useMemo(
-    () => new Set(nodes.filter(node => node.title.toLowerCase().includes(search.toLowerCase()) || node.subtitle.toLowerCase().includes(search.toLowerCase())).map(node => node.id)),
-    [search],
+    () => new Set(
+      nodes
+        .filter(node => node.label.toLowerCase().includes(search.toLowerCase()) || node.type.toLowerCase().includes(search.toLowerCase()))
+        .map(node => node.id),
+    ),
+    [nodes, search],
   )
 
-  function nodeClass(node: Node) {
+  function nodeClass(node: LayoutNode) {
     const mutedByFilter = filter !== 'all' && node.kind !== filter
     const mutedBySearch = !!search.trim() && !matchIds.has(node.id)
-    const isNeighbor = activeData?.neighborIds.has(node.id) ?? false
-    const isRelatedPdf = activeData?.relatedDocuments.some(item => item.node.id === node.id) ?? false
-    return `kg-node kg-${node.kind} ${node.id === activeId ? 'is-selected' : ''} ${mutedByFilter || mutedBySearch ? 'is-muted' : ''} ${isNeighbor ? 'is-neighbor' : ''} ${isRelatedPdf ? 'is-related-pdf' : ''}`
+    const isNeighbor = neighborIds.has(node.id)
+    return `kg-node kg-${node.kind} ${node.id === activeId ? 'is-selected' : ''} ${mutedByFilter || mutedBySearch ? 'is-muted' : ''} ${isNeighbor ? 'is-neighbor' : ''}`
   }
 
   return (
@@ -93,147 +128,161 @@ export default function KnowledgeGraph({ onOpenDocument }: { onOpenDocument: (fi
           <div className="kg-toolbar">
             <div className="kg-search">
               <Search size={17} />
-              <input aria-label="Search graph" placeholder="Search nodes..." value={search} onChange={event => setSearch(event.target.value)} />
+              <input aria-label="Search graph" placeholder="Search entities or types..." value={search} onChange={event => setSearch(event.target.value)} />
               {search && <button aria-label="Clear graph search" onClick={() => setSearch('')}><X size={15} /></button>}
             </div>
             <div className="kg-filters" aria-label="Filter graph nodes">
               {(['all', 'document', 'person', 'project'] as const).map(value => (
                 <button key={value} className={filter === value ? 'active' : ''} onClick={() => setFilter(value)}>
-                  {value === 'all' ? 'All' : value === 'person' ? 'People' : `${kindLabel[value]}s`}
+                  {value === 'all' ? 'All' : value === 'person' ? 'People' : value === 'document' ? 'Artifacts' : 'Entities'}
                 </button>
               ))}
             </div>
           </div>
           <div className="kg-canvas-controls">
+            <button aria-label="Refresh graph" title="Refresh graph" onClick={() => setReloadTick(t => t + 1)}><RefreshCw size={15} /></button>
             <button aria-label="Zoom out" disabled={zoom <= .8} onClick={() => setZoom(z => Math.max(.8, +(z - .1).toFixed(1)))}><Minus size={16} /></button>
             <span>{Math.round(zoom * 100)}%</span>
             <button aria-label="Zoom in" disabled={zoom >= 1.3} onClick={() => setZoom(z => Math.min(1.3, +(z + .1).toFixed(1)))}><Plus size={16} /></button>
-            <button aria-label="Reset graph view" onClick={() => { setZoom(1); setSelectedId('vision'); setHoveredId(null); setFilter('all'); setSearch('') }}><Focus size={16} /></button>
+            <button aria-label="Reset graph view" onClick={() => { setZoom(1); setSelectedId(nodes[0]?.id ?? null); setHoveredId(null); setFilter('all'); setSearch('') }}><Focus size={16} /></button>
           </div>
         </div>
 
         <div className="kg-viewport">
-          <div className="kg-world" style={{ width: `${100 * zoom}%`, height: `${100 * zoom}%`, minWidth: `${760 * zoom}px`, minHeight: `${540 * zoom}px` }}>
-            <svg className="kg-edges" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true">
-              <defs>
-                <marker id="kg-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
-                  <path d="M 0 0 L 10 5 L 0 10 z" fill="#8caa98" />
-                </marker>
-              </defs>
-              {edges.map((edge, i) => (
-                <path
-                  key={`${edge.from}-${edge.to}`}
-                  className={`kg-edge ${edge.from === activeId || edge.to === activeId ? 'is-active' : ''}`}
-                  style={{ animationDelay: `${i * 90}ms` }}
-                  d={curve(edge)}
-                  markerEnd="url(#kg-arrow)"
-                />
-              ))}
-            </svg>
+          {loading ? (
+            <div className="kg-empty-state"><strong>Loading knowledge graph…</strong><p>Querying /api/graph for extracted entities and relationships.</p></div>
+          ) : error ? (
+            <div className="kg-empty-state"><strong>Could not load graph</strong><p>{error}</p></div>
+          ) : !nodes.length ? (
+            <div className="kg-empty-state"><strong>No graph entities yet</strong><p>Upload and process documents in Upload lab to build entity and relationship links.</p></div>
+          ) : (
+            <div className="kg-world" style={{ width: `${100 * zoom}%`, height: `${100 * zoom}%`, minWidth: `${760 * zoom}px`, minHeight: `${540 * zoom}px` }}>
+              <svg className="kg-edges" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true">
+                <defs>
+                  <marker id="kg-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+                    <path d="M 0 0 L 10 5 L 0 10 z" fill="#8caa98" />
+                  </marker>
+                </defs>
+                {edges.map((edge, i) => {
+                  const a = nodeById.get(edge.source)
+                  const b = nodeById.get(edge.target)
+                  if (!a || !b) return null
+                  return (
+                    <path
+                      key={edge.id}
+                      className={`kg-edge ${edge.source === activeId || edge.target === activeId ? 'is-active' : ''}`}
+                      style={{ animationDelay: `${i * 50}ms` }}
+                      d={curve(a, b)}
+                      markerEnd="url(#kg-arrow)"
+                    />
+                  )
+                })}
+              </svg>
 
-            {nodes.map((node, index) => {
-              const isHovered = hoveredId === node.id
-              const cardData = isHovered ? activeData : null
+              {nodes.map((node, index) => {
+                const isHovered = hoveredId === node.id
+                const nodeEdges = isHovered ? activeEdges : []
+                const evidenceDocs = Array.from(
+                  new Map(
+                    nodeEdges.flatMap(e => e.evidence.map(ev => [ev.document_id, ev] as const)),
+                  ).values(),
+                )
 
-              return (
-                <div
-                  key={node.id}
-                  className={`kg-node-wrap ${isHovered ? 'is-hovered' : ''}`}
-                  style={{ left: `${node.x / 10}%`, top: `${node.y / 6}%` }}
-                  onMouseEnter={() => setHoveredId(node.id)}
-                  onMouseLeave={() => setHoveredId(prev => (prev === node.id ? null : prev))}
-                >
-                  <button
-                    className={nodeClass(node)}
-                    style={{ animationDelay: `${index * 55}ms` }}
-                    onClick={() => setSelectedId(prev => (prev === node.id ? null : node.id))}
-                    aria-pressed={selectedId === node.id}
-                    aria-label={`${node.title}, ${kindLabel[node.kind]}`}
+                return (
+                  <div
+                    key={node.id}
+                    className={`kg-node-wrap ${isHovered ? 'is-hovered' : ''}`}
+                    style={{ left: `${node.x / 10}%`, top: `${node.y / 6}%` }}
+                    onMouseEnter={() => setHoveredId(node.id)}
+                    onMouseLeave={() => setHoveredId(prev => (prev === node.id ? null : prev))}
                   >
-                    <span className="kg-node-icon">
-                      {node.kind === 'document' ? <FileText size={19} /> : node.kind === 'person' ? <UserRound size={19} /> : <Workflow size={21} />}
-                    </span>
-                    <span className="kg-node-copy">
-                      <strong>{node.title}</strong>
-                      <small>{node.subtitle}</small>
-                    </span>
-                  </button>
+                    <button
+                      className={nodeClass(node)}
+                      style={{ animationDelay: `${index * 40}ms` }}
+                      onClick={() => setSelectedId(prev => (prev === node.id ? null : node.id))}
+                      aria-pressed={selectedId === node.id}
+                      aria-label={`${node.label}, ${node.type}`}
+                    >
+                      <span className="kg-node-icon">
+                        {node.kind === 'document' ? <FileText size={19} /> : node.kind === 'person' ? <UserRound size={19} /> : <Workflow size={21} />}
+                      </span>
+                      <span className="kg-node-copy">
+                        <strong>{node.label}</strong>
+                        <small>{node.type}</small>
+                      </span>
+                    </button>
 
-                  {isHovered && cardData && (
-                    <div className={`kg-hover-card ${cardPlacement(node)}`} role="dialog" aria-label={`${node.title} details`}>
-                      <div className="kg-card-head">
-                        <span className={`kg-selected-icon ${node.kind}`}>
-                          {node.kind === 'document' ? <FileText size={18} /> : node.kind === 'person' ? <UserRound size={18} /> : <Workflow size={19} />}
-                        </span>
-                        <div className="kg-card-title">
-                          <span className="kg-kind">{kindLabel[node.kind]}</span>
-                          <h3>{node.title}</h3>
-                          <p>{node.subtitle}</p>
-                        </div>
-                      </div>
-
-                      {node.filename && (
-                        <button className="kg-open-button" onClick={() => onOpenDocument(node.filename!)}>
-                          View document details <ChevronRight size={15} />
-                        </button>
-                      )}
-
-                      <div className="kg-divider" />
-                      <div className="kg-relations-title">
-                        <strong>Connections</strong>
-                        <span>{cardData.nodeEdges.length}</span>
-                      </div>
-                      <div className="kg-relations">
-                        {cardData.nodeEdges.map(edge => {
-                          const other = nodeById.get(edge.from === node.id ? edge.to : edge.from)!
-                          return (
-                            <button key={`${edge.from}-${edge.to}`} className="kg-relation" onClick={() => { setSelectedId(other.id); setHoveredId(other.id) }}>
-                              <span className={`kg-relation-icon ${other.kind}`}>
-                                {other.kind === 'document' ? <FileText size={15} /> : other.kind === 'person' ? <UserRound size={15} /> : <Workflow size={15} />}
-                              </span>
-                              <span>
-                                <small>{edge.from === node.id ? edge.label : `linked by · ${edge.label}`}</small>
-                                <strong>{other.title}</strong>
-                              </span>
-                              <ChevronRight size={14} />
-                            </button>
-                          )
-                        })}
-                      </div>
-
-                      {cardData.relatedDocuments.length > 0 && (
-                        <>
-                          <div className="kg-divider" />
-                          <div className="kg-relations-title">
-                            <strong>Connected PDFs</strong>
-                            <span>{cardData.relatedDocuments.length}</span>
+                    {isHovered && (
+                      <div className={`kg-hover-card ${cardPlacement(node)}`} role="dialog" aria-label={`${node.label} details`}>
+                        <div className="kg-card-head">
+                          <span className={`kg-selected-icon ${node.kind}`}>
+                            {node.kind === 'document' ? <FileText size={18} /> : node.kind === 'person' ? <UserRound size={18} /> : <Workflow size={19} />}
+                          </span>
+                          <div className="kg-card-title">
+                            <span className="kg-kind">{node.type} · {kindLabel[node.kind]}</span>
+                            <h3>{node.label}</h3>
+                            <p>{nodeEdges.length} connection{nodeEdges.length === 1 ? '' : 's'}</p>
                           </div>
-                          <div className="kg-pdf-list">
-                            {cardData.relatedDocuments.map(({ node: docNode, via }) => (
-                              <button key={docNode.id} className="kg-pdf-link" onClick={() => onOpenDocument(docNode.filename!)}>
-                                <span className="kg-relation-icon document"><FileText size={15} /></span>
+                        </div>
+
+                        <div className="kg-divider" />
+                        <div className="kg-relations-title">
+                          <strong>Relationships</strong>
+                          <span>{nodeEdges.length}</span>
+                        </div>
+                        <div className="kg-relations">
+                          {nodeEdges.map(edge => {
+                            const other = nodeById.get(edge.source === node.id ? edge.target : edge.source)
+                            if (!other) return null
+                            return (
+                              <button key={edge.id} className="kg-relation" onClick={() => { setSelectedId(other.id); setHoveredId(other.id) }}>
+                                <span className={`kg-relation-icon ${other.kind}`}>
+                                  {other.kind === 'document' ? <FileText size={15} /> : other.kind === 'person' ? <UserRound size={15} /> : <Workflow size={15} />}
+                                </span>
                                 <span>
-                                  <strong>{docNode.filename}</strong>
-                                  <small>{via}</small>
+                                  <small>{edge.type} · {Math.round(edge.confidence * 100)}%</small>
+                                  <strong>{other.label}</strong>
                                 </span>
                                 <ChevronRight size={14} />
                               </button>
-                            ))}
-                          </div>
-                        </>
-                      )}
-                    </div>
-                  )}
-                </div>
-              )
-            })}
-          </div>
+                            )
+                          })}
+                        </div>
+
+                        {evidenceDocs.length > 0 && (
+                          <>
+                            <div className="kg-divider" />
+                            <div className="kg-relations-title">
+                              <strong>Source documents</strong>
+                              <span>{evidenceDocs.length}</span>
+                            </div>
+                            <div className="kg-pdf-list">
+                              {evidenceDocs.map(ev => (
+                                <button key={`${ev.document_id}:${ev.page}`} className="kg-pdf-link" onClick={() => onOpenDocumentId(ev.document_id)}>
+                                  <span className="kg-relation-icon document"><FileText size={15} /></span>
+                                  <span>
+                                    <strong>Page {ev.page}</strong>
+                                    <small title={ev.text}>{ev.text}</small>
+                                  </span>
+                                  <ChevronRight size={14} />
+                                </button>
+                              ))}
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+          )}
         </div>
 
         <div className="kg-legend" aria-hidden="true">
-          <span><i className="kg-legend-dot document" /> Documents</span>
+          <span><i className="kg-legend-dot document" /> Artifacts (Paper/Patent/Grant)</span>
           <span><i className="kg-legend-dot person" /> People</span>
-          <span><i className="kg-legend-dot project" /> Project</span>
+          <span><i className="kg-legend-dot project" /> Projects &amp; Orgs</span>
         </div>
       </section>
     </div>

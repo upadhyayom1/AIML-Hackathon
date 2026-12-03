@@ -1,26 +1,17 @@
 import { useState, type FormEvent } from 'react'
 import { AlertCircle, Building2, Eye, EyeOff, GraduationCap, LockKeyhole, ShieldCheck } from 'lucide-react'
+import { api, ApiError, type AuthUser, type UserRole } from './api'
 import './auth.css'
 
-export type UserRole = 'ADMIN' | 'STUDENT'
-export type AuthUser = {
-  id: string
-  username: string
-  display_name: string
-  role: UserRole
-  roll_number: string | null
-  active: boolean
-  created_at: string
-}
+export type { AuthUser, UserRole }
 
 type AuthMode = 'login' | 'signup'
 
 type AuthPageProps = {
-  apiBase: string
   onAuthenticated: (token: string, user: AuthUser) => void
 }
 
-export default function AuthPage({ apiBase, onAuthenticated }: AuthPageProps) {
+export default function AuthPage({ onAuthenticated }: AuthPageProps) {
   const [mode, setMode] = useState<AuthMode>('login')
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
@@ -67,34 +58,21 @@ export default function AuthPage({ apiBase, onAuthenticated }: AuthPageProps) {
 
     setSubmitting(true)
     try {
-      const endpoint = mode === 'login' ? `${apiBase}/auth/login` : `${apiBase}/auth/signup`
-      const payload = mode === 'login'
-        ? { username: trimmedUser, password }
-        : {
+      const data = mode === 'login'
+        ? await api.login(trimmedUser, password)
+        : await api.signup({
             username: trimmedUser,
             password,
             display_name: displayName.trim(),
-            portal: 'STUDENT',
             roll_number: rollNumber.trim(),
-          }
-
-      const response = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      })
-      const data = await response.json().catch(() => ({}))
-      if (!response.ok) {
-        setError(typeof data?.detail === 'string' ? data.detail : 'Authentication failed. Please check your details.')
-        return
+          })
+      onAuthenticated(data.access_token, data.user)
+    } catch (err) {
+      if (err instanceof ApiError) {
+        setError(err.message)
+      } else {
+        setError('Unable to reach the authentication server. Confirm the backend API is running.')
       }
-      if (!data?.access_token || !data?.user) {
-        setError('Unexpected response from authentication server.')
-        return
-      }
-      onAuthenticated(data.access_token, data.user as AuthUser)
-    } catch {
-      setError('Unable to reach the authentication server. Confirm the backend API is running.')
     } finally {
       setSubmitting(false)
     }
