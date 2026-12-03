@@ -25,12 +25,8 @@
 .auth-password-wrap input{padding-right:40px}
 .auth-password-toggle{position:absolute;right:8px;border:0;background:transparent;color:#7d8d83;display:grid;place-items:center;padding:5px;border-radius:6px}
 .auth-password-toggle:hover{color:#1b5949;background:#edf3ed}
-.auth-portal-picker{display:grid;grid-template-columns:1fr 1fr;gap:8px}
-.auth-portal-option{border:1px solid #dce5df;background:#fafcf9;border-radius:9px;padding:10px 11px;text-align:left;display:flex;align-items:center;gap:9px;color:#55665c;transition:border-color .15s,background .15s,color .15s}
-.auth-portal-option.selected{border-color:#205b4d;background:#edf5ef;color:#184a3d}
-.auth-portal-option strong{display:block;font-size:12px;color:inherit}
-.auth-portal-option small{display:block;font-size:10px;color:#7e8e83;margin-top:2px}
-.auth-hint{font-size:11px;color:#7b8a80;line-height:1.4;margin-top:1px}
+.auth-signup-note{display:flex;align-items:flex-start;gap:8px;background:#eef5f2;border:1px solid #d7e5de;border-radius:8px;padding:9px 11px;font-size:11.5px;color:#2e5a4d;line-height:1.45}
+.auth-signup-note svg{flex:0 0 auto;margin-top:1px}
 .auth-error{background:#fcf1ee;border:1px solid #eccbc3;color:#8e3b2e;border-radius:8px;padding:10px 12px;font-size:12px;line-height:1.45;display:flex;align-items:flex-start;gap:8px}
 .auth-error svg{flex:0 0 auto;margin-top:1px}
 .auth-submit{width:100%;min-height:42px;margin-top:4px}
@@ -38,4 +34,4 @@
 .auth-footer-note svg{flex:0 0 auto;color:#628f6c}
 .auth-loading{min-height:100vh;display:grid;place-items:center;background:#f5f6f2;color:#53665a;font-size:14px;font-weight:600}
 @media(max-width:860px){.auth-frame{grid-template-columns:1fr;gap:24px;max-width:460px}.auth-intro h1{font-size:27px}.auth-intro>p{margin-bottom:18px}}
-@media(max-width:460px){.auth-card{padding:20px 16px}.auth-portal-picker{grid-template-columns:1fr}}
+@media(max-width:460px){.auth-card{padding:20px 16px}}
