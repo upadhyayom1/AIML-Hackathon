@@ -15,7 +15,6 @@ Build and type-check with `npm run build` and `npx tsc --noEmit`.
 
 - Responsive overview, navigation, document table, local search, group filter and sample CSV export.
 - A large funnel upload lab with drag-and-drop or file picker staging for up to 12 PDFs or images (25 MB each).
-- A sample batch button and animated per-file travel through the funnel into Faculty, Department, Students, or Needs Review containers. The moving card keeps its identity until it lands; reduced-motion and Skip animations are supported.
 - Staff and Student **preview** views that filter the sample interface.
 - An interactive knowledge graph with named relationships between PDFs, people and a project; search, filters, zoom, connection explanations and connected PDF navigation.
 
@@ -23,6 +22,6 @@ All records and dashboard counts are sample data. Preview role switching is not 
 
 The graph also uses illustrative sample links. Production relationships must be verified and permission-scoped by the backend before being sent to the browser.
 
-## Upload demo behavior
+## Upload processing
 
-The upload lab currently routes files by **filename-based dummy rules**, clearly labeled in the UI. Unknown or sensitive-looking filenames go to Needs Review. Files stay in browser memory only and are not sent to a server. Replace `classifyDemo` in `src/UploadLab.tsx` with authoritative, permission-scoped backend results before production use.
+Files float above the intake until Upload is pressed. The page signs in through the backend, posts the selected files together, and polls each accepted job. Completed documents are delivered to the cylinder matching their backend group or review status. The API defaults to `http://localhost:8000/api`. Set `VITE_API_BASE_URL` to use another instance. Both the API and processing worker must be running.
