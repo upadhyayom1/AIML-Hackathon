@@ -473,7 +473,7 @@ export const api = {
       question: string
       document_ids: string[]
       include_connected_documents?: boolean
-      history?: { role: 'user' | 'assistant'; content: string }[]
+      history?: { role: 'user' | 'assistant'; content: string; document_ids?: string[] }[]
     },
   ) =>
     requestJson<AssistantQueryResponse>('/assistant/query', {
@@ -508,12 +508,62 @@ export type AssistantDocumentRef = {
   source: 'selected' | 'graph_connected' | string
 }
 
+export type AssistantStructuredComparison = {
+  documents: {
+    document_id: string
+    filename: string
+    title: string
+    category: string
+    status: string
+  }[]
+  fields: {
+    name: string
+    has_conflict?: boolean
+    values: {
+      document_id: string
+      value: string | null
+      citations?: { document_id: string; filename: string; page_number: number; excerpt: string }[]
+    }[]
+  }[]
+}
+
+export type AssistantStructuredSummary = {
+  documents: {
+    document_id: string
+    filename: string
+    title: string
+    category: string
+    status: string
+    overview?: string | null
+    key_findings?: string[]
+    methodology?: string | null
+    metadata?: { label: string; value: string }[]
+  }[]
+}
+
+export type AssistantStructuredExtraction = {
+  items: {
+    document_id: string
+    filename: string
+    fields: { label: string; value: string; page_number: number }[]
+  }[]
+}
+
 export type AssistantQueryResponse = {
   answer: string
   intent: string
+  answer_type?: 'summary' | 'comparison' | 'factual' | 'extraction' | 'graph' | 'insufficient' | string
+  verification_status?: 'verified_evidence' | 'source_backed' | 'needs_verification' | 'student_rbac' | string
   insufficient_evidence: boolean
   citations: AssistantCitation[]
   tool_trace: AssistantToolStep[]
   scoped_documents: AssistantDocumentRef[]
   provider: string
+  structured?: AssistantStructuredComparison | AssistantStructuredSummary | AssistantStructuredExtraction | Record<string, unknown> | null
+  limitations?: string[]
+  scope?: {
+    selected_document_ids: string[]
+    included_graph_document_ids: string[]
+    graph_expansion_enabled: boolean
+  }
 }

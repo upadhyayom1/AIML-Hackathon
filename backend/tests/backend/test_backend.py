@@ -1573,3 +1573,149 @@ def test_admin_only_delete_document_and_version(env_setup, monkeypatch):
         )
         assert doc_audit is not None
         assert doc_audit.details["reason"] == "Verified admin deletion"
+
+
+def test_assistant_strict_context_isolation_and_structured_contract(env_setup, monkeypatch):
+    client: TestClient = env_setup["client"]
+    factory = env_setup["factory"]
+
+    admin_tok = _login(client, "admin", "AdminDemo!2025")["access_token"]
+    stu1_tok = _login(client, "student1", "StudentDemo!2025")["access_token"]
+
+    def multi_stub(path: str, progress, candidates):
+        raw = Path(path).read_bytes()
+        if b"DOC_A" in raw:
+            return {
+                "category": "GRANT_SANCTION",
+                "group": "FACULTY",
+                "classification_score": 0.94,
+                "category_scores": {"GRANT_SANCTION": 0.94},
+                "sensitivity": "INTERNAL",
+                "sensitivity_flags": [],
+                "status": "READY",
+                "review_reasons": [],
+                "title": "Alpha Grant Sanction",
+                "metadata": {
+                    "document_date": "2024-08-14",
+                    "amount": "500000.00",
+                    "reference_number": "GR-ALPHA-01",
+                    "faculty_name": "Dr. Asha Rao",
+                },
+                "pages": [{"page_number": 1, "text": "Alpha Grant GR-ALPHA-01 for Dr. Asha Rao amount 500000.", "ocr_confidence": 0.97, "method": "DIGITAL"}],
+                "embeddings": [{"chunk_index": 0, "page_number": 1, "text": "Alpha Grant GR-ALPHA-01 for Dr. Asha Rao amount 500000.", "embedding": _unit_vec(1)}],
+                "entities": [{"type": "FACULTY", "name": "Dr. Asha Rao", "canonical_name": "Dr. Asha Rao", "page_number": 1, "confidence": 0.95}],
+                "relationships": [],
+            }
+        if b"DOC_B" in raw:
+            return {
+                "category": "UNKNOWN",
+                "group": "DEPARTMENT",
+                "classification_score": 0.41,
+                "category_scores": {"UNKNOWN": 0.41},
+                "sensitivity": "RESTRICTED",
+                "sensitivity_flags": [],
+                "status": "NEEDS_REVIEW",
+                "review_reasons": ["Low classification confidence"],
+                "title": "Beta Draft Document",
+                "metadata": {
+                    "document_date": "2024-09-01",
+                    "reference_number": "REF-BETA-02",
+                },
+                "pages": [{"page_number": 1, "text": "Beta Draft REF-BETA-02 dated 2024-09-01.", "ocr_confidence": 0.89, "method": "DIGITAL"}],
+                "embeddings": [{"chunk_index": 0, "page_number": 1, "text": "Beta Draft REF-BETA-02 dated 2024-09-01.", "embedding": _unit_vec(2)}],
+                "entities": [{"type": "FACULTY", "name": "Dr. Asha Rao", "canonical_name": "Dr. Asha Rao", "page_number": 1, "confidence": 0.90}],
+                "relationships": [],
+            }
+        return {
+            "category": "UFM",
+            "group": "DEPARTMENT",
+            "classification_score": 0.95,
+            "category_scores": {"UFM": 0.95},
+            "sensitivity": "CONFIDENTIAL",
+            "sensitivity_flags": ["DISCIPLINARY"],
+            "status": "READY",
+            "review_reasons": [],
+            "title": "Confidential UFM Record",
+            "metadata": {"document_date": "2025-01-10", "reference_number": "UFM-999"},
+            "pages": [{"page_number": 1, "text": "Confidential UFM-999 disciplinary case.", "ocr_confidence": 0.95, "method": "DIGITAL"}],
+            "embeddings": [{"chunk_index": 0, "page_number": 1, "text": "Confidential UFM-999 disciplinary case.", "embedding": _unit_vec(3)}],
+            "entities": [],
+            "relationships": [],
+        }
+
+    monkeypatch.setattr(intelligence, "process_document", multi_stub, raising=False)
+
+    up = client.post(
+        "/api/documents/upload",
+        headers=_auth_header(admin_tok),
+        files=[
+            ("files", ("doc_a.pdf", _make_pdf_bytes("DOC_A"), "application/pdf")),
+            ("files", ("doc_b.pdf", _make_pdf_bytes("DOC_B"), "application/pdf")),
+            ("files", ("doc_c_ufm.pdf", _make_pdf_bytes("DOC_C"), "application/pdf")),
+        ],
+    )
+    assert up.status_code == 202
+    doc_a_id, doc_b_id, doc_c_id = [it["document_id"] for it in up.json()["items"]]
+    for _ in range(3):
+        assert worker_mod.process_once(factory) is True
+
+    # 1. Single-document strict isolation: graph expansion OFF by default must not leak doc_b or doc_c
+    q1 = client.post(
+        "/api/assistant/query",
+        headers=_auth_header(admin_tok),
+        json={"question": "Summarize this document", "document_ids": [doc_a_id]},
+    )
+    assert q1.status_code == 200
+    body1 = q1.json()
+    assert body1["answer_type"] == "summary"
+    assert body1["verification_status"] == "verified_evidence"
+    assert body1["scope"]["graph_expansion_enabled"] is False
+    assert [d["id"] for d in body1["scoped_documents"]] == [doc_a_id]
+    assert all(c["document_id"] == doc_a_id for c in body1["citations"])
+
+    # 2. Multi-document comparison returns structured table data, flags needs_verification for UNKNOWN/NEEDS_REVIEW
+    q2 = client.post(
+        "/api/assistant/query",
+        headers=_auth_header(admin_tok),
+        json={"question": "Compare dates, amounts, and references", "document_ids": [doc_a_id, doc_b_id]},
+    )
+    assert q2.status_code == 200
+    body2 = q2.json()
+    assert body2["answer_type"] == "comparison"
+    assert body2["verification_status"] == "needs_verification"
+    assert len(body2["limitations"]) >= 1
+    assert {d["id"] for d in body2["scoped_documents"]} == {doc_a_id, doc_b_id}
+    assert doc_c_id not in {c["document_id"] for c in body2["citations"]}
+    assert body2["structured"] is not None
+    assert len(body2["structured"]["documents"]) == 2
+    amount_row = next(f for f in body2["structured"]["fields"] if f["name"] == "Amount")
+    val_b = next(v for v in amount_row["values"] if v["document_id"] == doc_b_id)
+    assert val_b["value"] is None
+
+    # 3. Context change does not reuse previous document contents via history
+    q3 = client.post(
+        "/api/assistant/query",
+        headers=_auth_header(admin_tok),
+        json={
+            "question": "What is the grant amount?",
+            "document_ids": [doc_b_id],
+            "history": [
+                {"role": "user", "content": "What is the grant amount?", "document_ids": [doc_a_id]},
+                {"role": "assistant", "content": "500000.00", "document_ids": [doc_a_id]},
+            ],
+        },
+    )
+    assert q3.status_code == 200
+    body3 = q3.json()
+    assert "500000" not in body3["answer"]
+    assert all(c["document_id"] == doc_b_id for c in body3["citations"])
+
+    # 4. Student RBAC blocks unauthorized UFM/confidential documents
+    q_stu = client.post(
+        "/api/assistant/query",
+        headers=_auth_header(stu1_tok),
+        json={"question": "What is UFM-999?", "document_ids": [doc_c_id]},
+    )
+    assert q_stu.status_code == 200
+    assert q_stu.json()["insufficient_evidence"] is True
+    assert q_stu.json()["scoped_documents"] == []

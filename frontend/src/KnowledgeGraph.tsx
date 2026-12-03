@@ -797,25 +797,39 @@ export default function KnowledgeGraph({
                 </div>
                 <div className="kg-pdf-list">
                   {nodeEvidenceDocs.map(ev => (
-                    <button key={`${ev.document_id}:${ev.page}`} className="kg-pdf-link" onClick={() => onOpenDocumentId(ev.document_id)}>
-                      <span className="kg-relation-icon document"><FileText size={15} /></span>
-                      <span>
-                        <strong>Page {ev.page}</strong>
-                        <small title={ev.text}>{ev.text}</small>
-                      </span>
-                      <ChevronRight size={14} />
-                    </button>
+                    <div key={`${ev.document_id}:${ev.page}`} style={{ display: 'flex', gap: 6, alignItems: 'stretch' }}>
+                      <button className="kg-pdf-link" style={{ flex: 1 }} onClick={() => onOpenDocumentId(ev.document_id)}>
+                        <span className="kg-relation-icon document"><FileText size={15} /></span>
+                        <span>
+                          <strong>Page {ev.page}</strong>
+                          <small title={ev.text}>{ev.text}</small>
+                        </span>
+                        <ChevronRight size={14} />
+                      </button>
+                      {onAddDocumentsToAssistant && hoveredNode.kind !== 'document' && (
+                        <button
+                          type="button"
+                          className="kg-pdf-link"
+                          title="Add this PDF to CampusVault AI"
+                          style={{ width: 'auto', padding: '0 10px', background: '#e7f1ec', color: '#1a4b3d', fontWeight: 600, fontSize: 11 }}
+                          onClick={() => onAddDocumentsToAssistant([ev.document_id])}
+                        >
+                          <Sparkles size={13} />
+                          <span>Ask AI</span>
+                        </button>
+                      )}
+                    </div>
                   ))}
                 </div>
-                {onAddDocumentsToAssistant && (
+                {onAddDocumentsToAssistant && hoveredNode.kind === 'document' && (
                   <button
                     type="button"
                     className="kg-pdf-link"
                     style={{ marginTop: 6, background: '#e7f1ec', color: '#1a4b3d', fontWeight: 600 }}
-                    onClick={() => onAddDocumentsToAssistant(nodeEvidenceDocs.map(ev => ev.document_id))}
+                    onClick={() => onAddDocumentsToAssistant([hoveredNode.id.replace(/^doc:/, '')])}
                   >
                     <span className="kg-relation-icon document"><Sparkles size={15} /></span>
-                    <span><strong>Ask AI about linked PDF{nodeEvidenceDocs.length === 1 ? '' : 's'} ({nodeEvidenceDocs.length})</strong></span>
+                    <span><strong>Ask AI about this PDF</strong></span>
                     <ChevronRight size={14} />
                   </button>
                 )}
