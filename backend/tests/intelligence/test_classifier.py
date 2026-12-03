@@ -12,7 +12,7 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 BACKEND_DIR = REPO_ROOT / "backend"
-SCRIPTS_DIR = REPO_ROOT / "scripts"
+SCRIPTS_DIR = BACKEND_DIR / "scripts"
 for p in (BACKEND_DIR, SCRIPTS_DIR):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
@@ -168,6 +168,6 @@ def test_end_to_end_training_eval_and_inference(tmp_path: Path, monkeypatch: pyt
             f"C={meta['selected_hyperparameters']['C']}"
         )
         assert res["sensitivity"] == "RESTRICTED"
-        assert "STUDENT_OWNER_CONFIRMATION" in res["review_reasons"]
+        assert res["status"] == "READY"
     finally:
         reset_classifier_cache()

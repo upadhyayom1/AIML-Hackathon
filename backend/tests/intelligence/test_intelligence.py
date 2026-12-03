@@ -866,7 +866,7 @@ def test_end_to_end_process_document_contract_and_cancellation(tmp_path: Path) -
     assert result["category"] == "INTERNSHIP"
     assert result["group"] == "STUDENT"
     assert result["sensitivity"] == "RESTRICTED"
-    assert "STUDENT_OWNER_CONFIRMATION" in result["review_reasons"]
+    assert result["status"] == "READY"
     assert result["metadata"]["student_roll"] == "22BTCS088"
     assert result["metadata"]["document_date"] == "2025-08-14"
     assert len(candidate_calls) == 1
