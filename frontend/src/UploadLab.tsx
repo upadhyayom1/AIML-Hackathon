@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, type CSSProperties, type ChangeEvent, type DragEvent } from 'react'
-import { ArrowDown, Check, ChevronDown, CloudUpload, FileImage, FileText, Trash2, X } from 'lucide-react'
+import { ArrowDown, Check, CloudUpload, FileImage, FileText, FlaskConical, RotateCcw, ShieldAlert, Sparkles, Trash2, X } from 'lucide-react'
 import './upload-lab.css'
 
 type Destination = 'faculty' | 'department' | 'students' | 'review'
 type FilePhase = 'staged' | 'moving' | 'sorted'
-type IntakeFile = { id: string; file: File; phase: FilePhase; slot: number; destination?: Destination; category?: string; job?: string; error?: string }
+type IntakeFile = { id: string; file: File; phase: FilePhase; slot: number; destination?: Destination; category?: string; demo?: boolean }
 
 const LIMIT = 12
 const GROUPS: { id: Destination; title: string; subtitle: string; mark: string }[] = [
@@ -14,8 +14,22 @@ const GROUPS: { id: Destination; title: string; subtitle: string; mark: string }
   { id: 'review', title: 'Needs review', subtitle: 'Unclear or sensitive scans', mark: '!' },
 ]
 
-const api = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api').replace(/\/$/, '')
-type Result = { destination: Destination; category: string }
+const EXAMPLES = [
+  'Faculty_Patent_IoT_Sensor.pdf',
+  'Department_Grant_Sanction.pdf',
+  'Student_Internship_Certificate.pdf',
+  'Student_Project_Report.pdf',
+  'Unclear_Scan_024.pdf',
+]
+
+function classifyDemo(file: File): { destination: Destination; category: string } {
+  const name = file.name.toLowerCase()
+  if (/ufm|disciplin|confidential|unclear|unknown/.test(name)) return { destination: 'review', category: 'Manual review' }
+  if (/grant|sanction|circular|notice|department|meeting|administrative/.test(name)) return { destination: 'department', category: /grant|sanction/.test(name) ? 'Grant sanction' : 'Department record' }
+  if (/internship|scholarship|student|project.report|btech|b\.tech/.test(name)) return { destination: 'students', category: /internship/.test(name) ? 'Internship certificate' : /scholarship/.test(name) ? 'Scholarship' : 'Student project' }
+  if (/patent|research|faculty|evaluation|paper/.test(name)) return { destination: 'faculty', category: /patent/.test(name) ? 'Patent' : 'Faculty record' }
+  return { destination: 'review', category: 'Manual review' }
+}
 
 const sizeOf = (size: number) => size < 1024 * 1024 ? `${Math.max(1, Math.round(size / 1024))} KB` : `${(size / (1024 * 1024)).toFixed(1)} MB`
 const pause = (ms: number) => new Promise<void>(resolve => window.setTimeout(resolve, ms))
@@ -25,16 +39,10 @@ export default function UploadLab() {
   const [running, setRunning] = useState(false)
   const [dragging, setDragging] = useState(false)
   const [skipMotion, setSkipMotion] = useState(false)
-  const [message, setMessage] = useState('Ready')
+  const [message, setMessage] = useState('Add documents or load the sample batch to see the sorting flow.')
   const [landing, setLanding] = useState<Destination | null>(null)
-  const [selectedBin, setSelectedBin] = useState<Destination | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const sceneRef = useRef<HTMLDivElement>(null)
-  const [token, setToken] = useState('')
-  const [loginOpen, setLoginOpen] = useState(false)
-  const controller = useRef(new AbortController())
-  const neckRef = useRef<HTMLDivElement>(null)
-  const collectionRef = useRef<HTMLDivElement>(null)
   const cardRefs = useRef(new Map<string, HTMLDivElement>())
   const binRefs = useRef(new Map<Destination, HTMLElement>())
   const aliveRef = useRef(true)
@@ -42,9 +50,9 @@ export default function UploadLab() {
   const staged = files.filter(item => item.phase === 'staged')
   const sorted = files.filter(item => item.phase === 'sorted')
 
-  useEffect(() => () => { aliveRef.current = false; controller.current.abort(); animationsRef.current.forEach(animation => animation.cancel()) }, [])
+  useEffect(() => () => { aliveRef.current = false; animationsRef.current.forEach(animation => animation.cancel()) }, [])
 
-  function addFiles(input: FileList | File[]) {
+  function addFiles(input: FileList | File[], demo = false) {
     if (running) return
     const incoming = Array.from(input)
     const room = LIMIT - files.filter(item => item.phase !== 'sorted').length
@@ -59,50 +67,49 @@ export default function UploadLab() {
       const additions = valid.map(file => {
         const slot = Array.from({ length: LIMIT }, (_, index) => index).find(index => !occupied.has(index))!
         occupied.add(slot)
-        return { id: crypto.randomUUID(), file, phase: 'staged' as const, slot }
+        return { id: crypto.randomUUID(), file, phase: 'staged' as const, slot, demo }
       })
       return [...current, ...additions]
     })
     if (invalid || incoming.length > valid.length) setMessage(`${invalid} invalid file${invalid === 1 ? '' : 's'}; ${Math.max(0, incoming.length - invalid - valid.length)} over the ${LIMIT}-file display limit. Use PDF or images up to 25 MB.`)
-    else if (valid.length) setMessage(`${valid.length} ready`)
+    else if (valid.length) setMessage(`${valid.length} document${valid.length === 1 ? '' : 's'} ready. Dump to watch them travel through the funnel.`)
   }
 
-  async function request(path: string, options: RequestInit, bearer: string) {
-    const response = await fetch(api + path, {
-      ...options, signal: controller.current.signal,
-      headers: { ...options.headers, ...(bearer && { Authorization: 'Bearer ' + bearer }) },
-    })
-    const data = await response.json()
-    if (response.status === 401) setToken('')
-    if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Request failed')
-    return data
+  function loadExamples() {
+    const examples = EXAMPLES.map(name => new File(['Preview document'], name, { type: 'application/pdf' }))
+    addFiles(examples, true)
   }
 
-  async function deliverCard(item: IntakeFile, index: number, reducedMotion: boolean, result: Result) {
+  async function moveCard(item: IntakeFile, index: number) {
+    await pause(index * 140)
     if (!aliveRef.current) return
+    const result = classifyDemo(item.file)
+    const element = cardRefs.current.get(item.id)
+    const scene = sceneRef.current
     const target = binRefs.current.get(result.destination)
-    if (target && !reducedMotion) {
+    setFiles(current => current.map(entry => entry.id === item.id ? { ...entry, phase: 'moving' } : entry))
+    if (element && scene && target && !skipMotion && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      const from = element.getBoundingClientRect()
+      const sceneBox = scene.getBoundingClientRect()
       const binBox = target.getBoundingClientRect()
-      const arrival = document.createElement('div')
-      arrival.className = 'delivery-card'
-      arrival.textContent = item.file.name
-      arrival.setAttribute('aria-hidden', 'true')
-      document.body.appendChild(arrival)
-      const outlet = neckRef.current?.getBoundingClientRect()
-      const startX = outlet ? outlet.left + outlet.width / 2 : window.innerWidth / 2
-      const startY = Math.max(-15, outlet?.bottom ?? 0)
+      const startX = from.left + from.width / 2
+      const startY = from.top + from.height / 2
+      const mouthX = sceneBox.left + sceneBox.width / 2
+      const mouthY = sceneBox.top + (window.innerWidth <= 760 ? sceneBox.height - 290 : 147)
+      const neckY = sceneBox.top + (window.innerWidth <= 760 ? sceneBox.height - 78 : 425)
       const endX = binBox.left + binBox.width / 2
-      const endY = binBox.top + Math.min(130, binBox.height * .58)
-      const animation = arrival.animate([
-        { left: `${startX}px`, top: `${startY}px`, opacity: 0, transform: 'translate(-50%,-50%) scale(.6) rotate(-12deg)', offset: 0 },
-        { left: `${startX}px`, top: `${startY + 50}px`, opacity: 1, transform: 'translate(-50%,-50%) scale(1) rotate(0deg)', offset: .15 },
-        { left: `${endX}px`, top: `${endY - 35}px`, opacity: 1, transform: `translate(-50%,-50%) scale(.82) rotate(${index % 2 ? -9 : 9}deg)`, offset: .82 },
-        { left: `${endX}px`, top: `${endY}px`, opacity: 0, transform: 'translate(-50%,-50%) scale(.55) rotate(0deg)', offset: 1 },
-      ], { duration: 790, easing: 'cubic-bezier(.3,.04,.35,1)', fill: 'forwards' })
+      const endY = binBox.top + Math.min(82, binBox.height / 2)
+      const frame = (x: number, y: number, scale: number, opacity: number, offset: number) => ({ transform: `translate(${x - startX}px, ${y - startY}px) scale(${scale})`, opacity, offset })
+      const animation = element.animate([
+        frame(startX, startY, 1, 1, 0),
+        frame(mouthX, mouthY, .82, 1, .28),
+        frame(mouthX, neckY, .48, 1, .62),
+        frame(endX, endY, .58, 1, .9),
+        frame(endX, endY, .32, 0, 1),
+      ], { duration: 1750, easing: 'cubic-bezier(.37,.02,.35,1)', fill: 'forwards' })
       animationsRef.current.push(animation)
       try { await animation.finished } catch { /* Component was unmounted. */ }
       animationsRef.current = animationsRef.current.filter(entry => entry !== animation)
-      arrival.remove()
     }
     if (!aliveRef.current) return
     setLanding(result.destination)
@@ -111,102 +118,34 @@ export default function UploadLab() {
     window.setTimeout(() => { if (aliveRef.current) setLanding(current => current === result.destination ? null : current) }, 650)
   }
 
-  async function dump(bearer = token) {
+  async function dump() {
     if (!staged.length || running) return
-    if (!bearer) { setLoginOpen(true); requestAnimationFrame(() => document.querySelector<HTMLInputElement>('.intake-login input')?.focus()); return }
-    setLoginOpen(false)
     setRunning(true)
-    const reduced = skipMotion || matchMedia('(prefers-reduced-motion: reduce)').matches
-    window.scrollBy({ top: -100, behavior: reduced ? 'instant' : 'smooth' })
-    const outcomes: { item: IntakeFile; result: Result }[] = []
-    const batch = staged.map(file => ({ ...file }))
-    const update = (id: string, patch: Partial<IntakeFile>) =>
-      setFiles(current => current.map(file => file.id === id ? { ...file, ...patch } : file))
-    const fail = (item: IntakeFile, reason: unknown) => update(item.id, {
-      phase: 'staged', error: reason instanceof Error ? reason.message : String(reason),
-    })
-    try {
-      setMessage('Uploading…')
-      const fresh = batch.filter(item => !item.job)
-      if (fresh.length) {
-        const form = new FormData()
-        fresh.forEach(item => form.append('files', item.file))
-        const { items } = await request('/documents/upload', { method: 'POST', body: form }, bearer)
-        fresh.forEach((item, i) => {
-          const receipt = items[i]
-          if (!receipt?.job_id) { fail(item, receipt?.error_message || 'Upload rejected'); return }
-          item.job = receipt.job_id
-          update(item.id, { job: item.job, error: undefined })
-        })
-      }
-      setMessage('Processing…')
-      await Promise.all(batch.filter(item => item.job).map(async item => {
-        update(item.id, { phase: 'moving', error: undefined })
-        try {
-          while (aliveRef.current) {
-            const job = await request('/jobs/' + item.job, {}, bearer)
-            if (job.status === 'FAILED') { update(item.id, { job: undefined }); throw new Error(job.error_message || 'Processing failed') }
-            if (job.status === 'COMPLETED') {
-              const doc = await request('/documents/' + job.document_id, {}, bearer)
-              const groups: Record<string, Destination> = { STUDENT: 'students', FACULTY: 'faculty', DEPARTMENT: 'department' }
-              outcomes.push({ item, result: { destination: doc.status === 'NEEDS_REVIEW' ? 'review' : groups[doc.group] || 'review', category: doc.category } })
-              break
-            }
-            await pause(1000)
-          }
-        } catch (error) { if (aliveRef.current) fail(item, error) }
-      }))
-      if (!aliveRef.current) return
-      if (outcomes.length) {
-        setMessage('Collecting…')
-        collectionRef.current?.scrollIntoView({ behavior: reduced ? 'instant' : 'smooth', block: 'center' })
-        if (!reduced) await pause(800)
-        for (const [index, entry] of outcomes.entries()) await deliverCard(entry.item, index, reduced, entry.result)
-      }
-      setMessage(outcomes.length + ' collected' + (outcomes.length < batch.length ? ' · Check remaining files' : ''))
-    } catch (error) {
-      if (aliveRef.current) setMessage(error instanceof Error ? error.message : 'Upload failed')
-    } finally { if (aliveRef.current) setRunning(false) }
+    setMessage(`Routing ${staged.length} document${staged.length === 1 ? '' : 's'} with the demo classifier…`)
+    await Promise.all(staged.map(moveCard))
+    if (aliveRef.current) { setRunning(false); setMessage(`Demo complete. ${staged.length} document${staged.length === 1 ? '' : 's'} collected below.`) }
   }
 
-  const slot = (index: number): CSSProperties => ({ '--slot-x': `${[12, 29, 71, 88][index % 4]}%`, '--slot-y': `${23 + Math.floor(index / 4) * 25}%` } as CSSProperties)
+  const slot = (index: number): CSSProperties => ({ '--slot-x': `${[13, 29, 71, 87][index % 4]}%`, '--slot-y': `${19 + Math.floor(index / 4) * 20}%` } as CSSProperties)
   const onFileChange = (event: ChangeEvent<HTMLInputElement>) => { if (event.target.files) addFiles(event.target.files); event.target.value = '' }
   const onDrop = (event: DragEvent<HTMLDivElement>) => { event.preventDefault(); setDragging(false); if (event.dataTransfer.files.length) addFiles(event.dataTransfer.files) }
 
   return <div className="intake-page">
+    <div className="intake-heading"><div><div className="eyebrow">DOCUMENT PROCESSING LAB</div><h1>Document intake</h1><p>Drop a batch into the funnel. Watch each file find its destination.</p></div><span className="intake-demo-badge"><FlaskConical size={15}/> DEMO CLASSIFIER</span></div>
+    <div className="intake-topline"><div className="intake-steps"><span><i>01</i> Stage documents</span><b/><span><i>02</i> Dump into intake</span><b/><span><i>03</i> Collect by category</span></div><div className="intake-options"><label><input type="checkbox" checked={skipMotion} onChange={event => setSkipMotion(event.target.checked)}/> Skip animations</label></div></div>
     <input ref={inputRef} className="visually-hidden" type="file" multiple accept=".pdf,.png,.jpg,.jpeg,.tif,.tiff,.webp" onChange={onFileChange}/>
-    <header className="intake-heading">
-      <h1>Drop. Sort. Discover.</h1>
-      <div className="intake-header-actions"><button className="intake-add-button" disabled={running} onClick={() => inputRef.current?.click()}><CloudUpload size={17}/> Add documents</button></div>
-    </header>
-    {loginOpen && <form className="intake-login" onSubmit={async event => {
-      event.preventDefault()
-      const form = new FormData(event.currentTarget)
-      try {
-        const auth = await request('/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.fromEntries(form)) }, '')
-        setToken(auth.access_token)
-        await dump(auth.access_token)
-      } catch (error) { setMessage(error instanceof Error ? error.message : 'Sign-in failed') }
-    }}>
-      <strong>Sign in to upload</strong>
-      <input name="username" aria-label="Username" placeholder="Username" autoComplete="username" required/>
-      <input name="password" aria-label="Password" placeholder="Password" type="password" autoComplete="current-password" required/>
-      <button>Sign in and upload</button><button type="button" onClick={() => setLoginOpen(false)}>Cancel</button>
-      <span role="status">{message}</span>
-    </form>}
-    <div className={`funnel-scene ${dragging ? 'is-dragging' : ''} ${running ? 'is-running' : ''}`} ref={sceneRef} role="group" aria-label="Drop documents into the funnel" onDragOver={event => { event.preventDefault(); if (!running) setDragging(true) }} onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setDragging(false) }} onDrop={onDrop}>
-      <div className="funnel-atmosphere" aria-hidden="true"/>
-      <div className="stage-grid">{files.filter(item => item.phase !== 'sorted').map(item => <div key={item.id} className={`funnel-card ${item.phase === 'moving' ? 'is-moving' : ''}`} style={{ ...slot(item.slot), '--index': item.slot } as CSSProperties} ref={element => { if (element) cardRefs.current.set(item.id, element); else cardRefs.current.delete(item.id) }}><span className="funnel-file-icon">{/\.pdf$/i.test(item.file.name) ? <FileText size={19}/> : <FileImage size={19}/>}</span><span className="funnel-file-info"><strong title={item.file.name}>{item.file.name}</strong><small>{item.error || sizeOf(item.file.size)}</small></span>{item.phase === 'staged' && !running && <button aria-label={`Remove ${item.file.name}`} onClick={() => setFiles(current => current.filter(entry => entry.id !== item.id))}><X size={14}/></button>}</div>)}</div>
-      <div className="ingestion-machine" aria-hidden="true">
-        <svg width="0" height="0" aria-hidden="true"><defs><clipPath id="intake-profile" clipPathUnits="objectBoundingBox"><path d="M0 0 H1 C.91 .24 .7 .49 .61 .68 S.54 .89 .54 1 H.46 C.46 .88 .46 .81 .39 .68 S.09 .24 0 0Z"/></clipPath></defs></svg>
-        <div className="intake-throat"/><div className="intake-aperture"><div className="aperture-depth"/><div className="aperture-track"/><div className="rotor-space"><div className="rotor-wheel"/></div></div>
-        <div className="machine-outlet" ref={neckRef}/>
-      </div>
-      <button className="aperture-upload" disabled={!staged.length || running} onClick={() => void dump()}><ArrowDown size={16}/>{running ? 'Processing…' : 'Upload'}</button>
-      {dragging && <div className="funnel-drop-cover"><CloudUpload size={33}/><strong>Release to stage files</strong></div>}
+    <div className={`funnel-scene ${dragging ? 'is-dragging' : ''} ${running ? 'is-running' : ''}`} ref={sceneRef} onDragOver={event => { event.preventDefault(); if (!running) setDragging(true) }} onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setDragging(false) }} onDrop={onDrop}>
+      <div className="scene-grain"/><div className="scene-glow"/>
+      <div className="funnel-art" aria-hidden="true"><div className="funnel-halo"/><div className="funnel-rim"><span/></div><div className="funnel-glass"><span className="funnel-ring ring-a"/><span className="funnel-ring ring-b"/><span className="funnel-ring ring-c"/><div className="funnel-core"><Sparkles size={22}/></div></div><div className="funnel-neck"><span/></div><div className="funnel-base"/></div>
+      <div className="funnel-caption"><span>INTAKE CHAMBER</span><strong>{running ? 'Sorting documents' : 'Ready for documents'}</strong><small>{running ? 'Following each file to its destination' : 'PDF and image files · up to 12 at a time'}</small></div>
+      <div className="stage-grid">{files.filter(item => item.phase !== 'sorted').map(item => <div key={item.id} className={`funnel-card ${item.phase === 'moving' ? 'is-moving' : ''}`} style={slot(item.slot)} ref={element => { if (element) cardRefs.current.set(item.id, element); else cardRefs.current.delete(item.id) }}><span className="funnel-file-icon">{/\.(pdf)$/i.test(item.file.name) ? <FileText size={20}/> : <FileImage size={20}/>}</span><span className="funnel-file-info"><strong title={item.file.name}>{item.file.name}</strong><small>{item.demo ? 'Sample · ' : ''}{sizeOf(item.file.size)}</small></span>{item.phase === 'staged' && <button aria-label={`Remove ${item.file.name}`} onClick={() => setFiles(current => current.filter(entry => entry.id !== item.id))}><X size={14}/></button>}</div>)}</div>
+      {!files.some(item => item.phase !== 'sorted') && !running && <div className="funnel-empty-hint"><CloudUpload size={18}/> Drag files anywhere into this space</div>}
+      {dragging && <div className="funnel-drop-cover"><CloudUpload size={34}/><strong>Release to stage documents</strong></div>}
     </div>
-    <div className="intake-console"><div className="intake-console-left"><span className={`intake-live-dot ${running ? 'working' : ''}`}/><span className="intake-message" role="status">{message}</span></div><div className="intake-console-right"><span className="intake-count">{staged.length} staged <b>·</b> {sorted.length} sorted</span>{staged.length > 0 && <button className="intake-clear-button" disabled={running} onClick={() => { setFiles(current => current.filter(item => item.phase === 'sorted')); setMessage('Stage cleared.') }} aria-label="Clear staged documents"><Trash2 size={16}/></button>}<label className="intake-motion-toggle"><input type="checkbox" checked={skipMotion} onChange={event => setSkipMotion(event.target.checked)}/> Skip motion</label></div></div>
-    <div className="collection-grid" ref={collectionRef}>{GROUPS.map(group => { const collected = sorted.filter(item => item.destination === group.id); return <button type="button" key={group.id} className={`collection-bin bin-${group.id} ${landing === group.id ? 'is-landing' : ''} ${selectedBin === group.id ? 'is-selected' : ''}`} ref={element => { if (element) binRefs.current.set(group.id, element); else binRefs.current.delete(group.id) }} aria-expanded={selectedBin === group.id} onClick={() => setSelectedBin(current => current === group.id ? null : group.id)}><span className="bin-heading"><strong>{group.title}</strong><small>{collected.length.toString().padStart(2, '0')}</small></span><span className="bin-cylinder" aria-hidden="true"><span className="bin-back-rim"/><span className="bin-wall"/><span className="bin-paper-stack">{collected.slice(-6).map((item, index) => <span className="stack-paper" key={item.id} style={{ '--paper-index': index } as CSSProperties}><FileText size={13}/></span>)}</span><span className="bin-front-glass"/><span className="bin-front-rim"/><span className="bin-floor"/></span><span className="bin-footer"><span>{collected.length ? `${collected.length} document${collected.length === 1 ? '' : 's'} collected` : 'Awaiting documents'}</span><ChevronDown size={16}/></span></button> })}</div>
-    {selectedBin && <div className="bin-drawer"><div className="bin-drawer-head"><strong>{GROUPS.find(group => group.id === selectedBin)!.title} documents</strong><button aria-label="Close container details" onClick={() => setSelectedBin(null)}><X size={17}/></button></div>{sorted.filter(item => item.destination === selectedBin).length ? sorted.filter(item => item.destination === selectedBin).map(item => <div className="bin-drawer-file" key={item.id}><FileText size={17}/><span><strong>{item.file.name}</strong><small>{item.category}</small></span><Check size={15}/></div>) : <p>Documents will appear here when they arrive.</p>}</div>}
+    <div className="intake-actions"><div><button className="intake-add-button" disabled={running} onClick={() => inputRef.current?.click()}><CloudUpload size={17}/> Add documents</button><button className="intake-example-button" disabled={running || files.filter(item => item.phase !== 'sorted').length >= LIMIT} onClick={loadExamples}><FlaskConical size={16}/> Load sample batch</button>{staged.length > 0 && <button className="intake-clear-button" disabled={running} onClick={() => { setFiles(current => current.filter(item => item.phase === 'sorted')); setMessage('Staged documents cleared.') }}><Trash2 size={16}/> Clear staged</button>}</div><button className="intake-dump-button" disabled={!staged.length || running} onClick={() => void dump()}><ArrowDown size={18}/>{running ? 'Sorting batch…' : `Dump ${staged.length} document${staged.length === 1 ? '' : 's'}`}</button></div>
+    <div className="intake-status" role="status"><span className={running ? 'working' : ''}>{running ? <RotateCcw size={16}/> : sorted.length ? <Check size={16}/> : <Sparkles size={16}/>}</span><p>{message}</p><strong>{staged.length} staged · {sorted.length} collected</strong></div>
+    <div className="collection-heading"><div><div className="eyebrow">SORTED DESTINATIONS</div><h2>Collection containers</h2><p>Each arrived document appears in its assigned container.</p></div><span>{sorted.length} collected</span></div>
+    <div className="collection-grid">{GROUPS.map(group => { const collected = sorted.filter(item => item.destination === group.id); return <section key={group.id} className={`collection-bin bin-${group.id} ${landing === group.id ? 'is-landing' : ''}`} ref={element => { if (element) binRefs.current.set(group.id, element); else binRefs.current.delete(group.id) }}><div className="bin-top"><span className="bin-mark">{group.id === 'review' ? <ShieldAlert size={19}/> : group.mark}</span><span className="bin-count">{collected.length}</span></div><h3>{group.title}</h3><p>{group.subtitle}</p><div className="bin-contents">{collected.length ? collected.map(item => <div className="bin-file" key={item.id}><FileText size={16}/><span><strong title={item.file.name}>{item.file.name}</strong><small>{item.category}</small></span><Check size={14}/></div>) : <div className="bin-empty">Awaiting documents</div>}</div></section> })}</div>
+    <p className="intake-disclaimer"><FlaskConical size={15}/> Destinations in this preview come from filename-based dummy rules. Replace the demo classifier with backend results before using real document categories.</p>
   </div>
 }
