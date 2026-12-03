@@ -142,7 +142,13 @@ def visible_documents(user: User, include_archived: bool = False) -> sa.ColumnEl
     if user.role == "STAFF":
         clauses: list[sa.ColumnElement[bool]] = [
             Document.category != "UFM",
-            Document.sensitivity.in_(("PUBLIC", "INTERNAL", "RESTRICTED")),
+            sa.or_(
+                Document.sensitivity.in_(("PUBLIC", "INTERNAL", "RESTRICTED")),
+                sa.and_(
+                    Document.sensitivity == "UNKNOWN",
+                    Document.owner_id == user.id,
+                ),
+            ),
         ]
         if not include_archived:
             clauses.append(Document.archived_at.is_(None))
@@ -151,9 +157,17 @@ def visible_documents(user: User, include_archived: bool = False) -> sa.ColumnEl
     if user.role == "FACULTY":
         clauses = [
             Document.category != "UFM",
-            Document.group_name.in_(("FACULTY", "DEPARTMENT")),
-            Document.sensitivity.in_(("PUBLIC", "INTERNAL")),
-            sa.or_(Document.status == "READY", Document.owner_id == user.id),
+            sa.or_(
+                sa.and_(
+                    Document.group_name.in_(("FACULTY", "DEPARTMENT")),
+                    Document.sensitivity.in_(("PUBLIC", "INTERNAL")),
+                    Document.status == "READY",
+                ),
+                sa.and_(
+                    Document.owner_id == user.id,
+                    Document.sensitivity != "CONFIDENTIAL",
+                ),
+            ),
         ]
         if not include_archived:
             clauses.append(Document.archived_at.is_(None))
@@ -170,6 +184,8 @@ def visible_documents(user: User, include_archived: bool = False) -> sa.ColumnEl
         )
 
     if user.role == "STUDENT":
+        if not user.identity_verified:
+            return sa.false()
         norm_roll = normalize_roll(user.roll_number)
         if not norm_roll:
             return sa.false()
@@ -300,6 +316,7 @@ class UserOut(BaseModel):
     role: str
     roll_number: str | None
     active: bool
+    identity_verified: bool
     created_at: datetime
 
 
@@ -317,6 +334,7 @@ class UserCreateRequest(BaseModel):
     role: str
     roll_number: str | None = Field(default=None, max_length=64)
     active: bool = True
+    identity_verified: bool = True
 
 
 class UserUpdateRequest(BaseModel):
@@ -324,6 +342,7 @@ class UserUpdateRequest(BaseModel):
     role: str | None = None
     roll_number: str | None = Field(default=None, max_length=64)
     active: bool | None = None
+    identity_verified: bool | None = None
     password: str | None = Field(default=None, min_length=8, max_length=256)
 
 
@@ -335,6 +354,7 @@ def serialize_user(user: User) -> UserOut:
         role=user.role,
         roll_number=user.roll_number,
         active=user.active,
+        identity_verified=bool(user.identity_verified),
         created_at=user.created_at,
     )
 
@@ -419,6 +439,7 @@ def signup(
         role=role,
         roll_number=norm_roll,
         active=True,
+        identity_verified=False,
     )
     db.add(user)
     db.flush()
@@ -433,6 +454,7 @@ def signup(
             "role": user.role,
             "portal": payload.portal,
             "active": user.active,
+            "identity_verified": False,
         },
     )
     db.commit()
@@ -490,6 +512,7 @@ def create_user(
         role=role,
         roll_number=norm_roll,
         active=payload.active,
+        identity_verified=payload.identity_verified,
     )
     db.add(user)
     db.flush()
@@ -503,6 +526,7 @@ def create_user(
             "username": user.username,
             "role": user.role,
             "active": user.active,
+            "identity_verified": user.identity_verified,
         },
     )
     db.commit()
@@ -526,6 +550,7 @@ def update_user(
     old_role = user.role
     old_active = user.active
     old_roll = user.roll_number
+    old_verified = bool(user.identity_verified)
 
     new_role = payload.role.strip().upper() if payload.role is not None else user.role
     if new_role not in ROLES:
@@ -549,10 +574,12 @@ def update_user(
         user.password_hash = hash_password(payload.password)
     if payload.active is not None:
         user.active = payload.active
+    if payload.identity_verified is not None:
+        user.identity_verified = payload.identity_verified
     user.role = new_role
     user.roll_number = new_roll
 
-    if old_role != user.role or old_active != user.active or old_roll != user.roll_number:
+    if old_role != user.role or old_active != user.active or old_roll != user.roll_number or old_verified != user.identity_verified:
         record_audit(
             db,
             action="ROLE_CHANGED",
@@ -567,6 +594,8 @@ def update_user(
                 "new_active": user.active,
                 "old_roll_number": old_roll,
                 "new_roll_number": user.roll_number,
+                "old_identity_verified": old_verified,
+                "new_identity_verified": bool(user.identity_verified),
             },
         )
 

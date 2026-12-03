@@ -408,6 +408,11 @@ function App() {
             </div>
             {canUpload && <button className="primary-button" onClick={() => navigate('Upload lab')}><Plus size={18}/> Upload documents</button>}
           </div>
+          {student && !user.identity_verified && (
+            <div className="search-error-banner" role="status" style={{ marginBottom: 16 }}>
+              Student identity verification pending: an administrator must verify your account (@{user.username} · roll {user.roll_number || 'unassigned'}) before real records become available.
+            </div>
+          )}
           <div className="stats-grid">
             <Metric label="Visible documents" value={String(docsTotal)} change={student ? 'Matched to your roll number' : 'Available in your workspace'} icon={<FolderClosed size={20}/>} tone="blue"/>
             <Metric label="Classified" value={String(allDocRows.filter(r => r.status === 'Classified').length)} change="Indexed in archive" icon={<Check size={20}/>} tone="olive"/>
@@ -418,7 +423,15 @@ function App() {
             <section className="panel category-panel">
               <div className="section-title"><div><h2>Browse by category</h2><p>Organized by unit and access level.</p></div><button className="text-button" onClick={() => navigate('Documents')}>View all <ChevronRight size={16}/></button></div>
               <div className="category-list">
-                {categories.filter(c => !student || c.label === 'Students').map(c => (
+                {categories
+                  .filter(c => (
+                    student
+                      ? c.label === 'Students'
+                      : (user.role === 'FACULTY' || user.role === 'VIEWER')
+                        ? c.label !== 'Students'
+                        : true
+                  ))
+                  .map(c => (
                   <button key={c.label} className="category-row" onClick={() => { setGroup(c.label); setView('Documents') }}>
                     <span className={`category-icon ${c.tint}`}>{c.icon}</span>
                     <span className="category-info"><strong>{c.label}</strong><small>{c.description}</small></span>

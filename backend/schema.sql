@@ -13,11 +13,18 @@ CREATE TABLE IF NOT EXISTS users (
     role TEXT NOT NULL CHECK (role IN ('ADMIN', 'FACULTY', 'STAFF', 'VIEWER', 'STUDENT')),
     roll_number TEXT UNIQUE,
     active BOOLEAN NOT NULL DEFAULT TRUE,
+    identity_verified BOOLEAN NOT NULL DEFAULT TRUE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     CONSTRAINT chk_users_student_roll CHECK (
         role <> 'STUDENT' OR (roll_number IS NOT NULL AND length(btrim(roll_number)) > 0)
     )
 );
+
+ALTER TABLE users ADD COLUMN IF NOT EXISTS identity_verified BOOLEAN NOT NULL DEFAULT TRUE;
+
+ALTER TABLE users DROP CONSTRAINT IF EXISTS users_role_check;
+ALTER TABLE users ADD CONSTRAINT users_role_check
+    CHECK (role IN ('ADMIN', 'FACULTY', 'STAFF', 'VIEWER', 'STUDENT'));
 
 -- 2. Documents (active_version_id / pending_version_id FKs added after document_versions)
 CREATE TABLE IF NOT EXISTS documents (

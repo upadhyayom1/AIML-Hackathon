@@ -222,6 +222,7 @@ class User(Base):
     role: Mapped[str] = mapped_column(sa.Text, nullable=False)
     roll_number: Mapped[str | None] = mapped_column(sa.Text, unique=True, nullable=True)
     active: Mapped[bool] = mapped_column(sa.Boolean, nullable=False, default=True)
+    identity_verified: Mapped[bool] = mapped_column(sa.Boolean, nullable=False, default=True)
     created_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True), nullable=False, default=utcnow)
 
 
@@ -578,6 +579,7 @@ def seed_demo_users(database_url: str | None = None) -> list[dict[str, str]]:
                     role=role,
                     roll_number=norm_roll,
                     active=True,
+                    identity_verified=True,
                 )
                 db.add(user)
                 db.flush()

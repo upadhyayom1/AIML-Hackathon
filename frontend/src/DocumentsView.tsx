@@ -143,9 +143,6 @@ type DocumentsViewProps = {
   onOpenUpload?: () => void
   onSelectDocId: (docId: string) => void
   onNotice: (message: string) => void
-  selectedAssistantIds?: string[]
-  onToggleAssistantDoc?: (docId: string) => void
-  onOpenAssistant?: () => void
 }
 
 export default function DocumentsView({
@@ -156,13 +153,19 @@ export default function DocumentsView({
   onOpenUpload,
   onSelectDocId,
   onNotice,
-  selectedAssistantIds,
-  onToggleAssistantDoc,
-  onOpenAssistant,
 }: DocumentsViewProps) {
   const student = user.role === 'STUDENT'
+  const isViewer = user.role === 'VIEWER'
+  const isFaculty = user.role === 'FACULTY'
   const isAdmin = user.role === 'ADMIN'
   const canUpload = ['ADMIN', 'STAFF', 'FACULTY'].includes(user.role)
+  const groupOptions = student
+    ? ['Students']
+    : isViewer
+      ? ['Faculty', 'Department']
+      : isFaculty
+        ? ['Faculty', 'Department', 'Needs review']
+        : ['Faculty', 'Department', 'Students', 'Needs review']
 
   const [query, setQuery] = useState('')
   const [group, setGroup] = useState(initialGroup || 'All groups')
@@ -226,14 +229,25 @@ export default function DocumentsView({
   const effectiveStatus = group === 'Needs review' ? 'NEEDS_REVIEW' : (status || undefined)
   const effectiveGroup = group === 'Needs review' ? undefined : toBackendGroup(group)
 
-  // Use /api/documents when specifically browsing PROCESSING/FAILED without a search query (since /api/search requires active_version_id)
-  const needsUnprocessedList = !query.trim() && (status === 'PROCESSING' || status === 'FAILED')
+  // Use /api/documents when browsing without text/metadata search filters so Overview and Document Vault
+  // stay consistent and include PROCESSING/FAILED/archived documents.
+  const useArchiveListing = (
+    !query.trim()
+    && !dateFrom.trim()
+    && !dateTo.trim()
+    && !amountMin.trim()
+    && !amountMax.trim()
+    && !referenceNumber.trim()
+    && !filename.trim()
+    && !semantic
+    && (sort === 'relevance' || sort === 'created_desc')
+  )
 
   async function runSearch(seq: number) {
     setLoading(true)
     setError('')
     try {
-      if (needsUnprocessedList) {
+      if (useArchiveListing) {
         const res = await api.listDocuments(token, {
           category: category || undefined,
           group: effectiveGroup,
@@ -359,8 +373,8 @@ export default function DocumentsView({
   const endIdx = Math.min(offset + rows.length, total)
   const hasQuery = Boolean(query.trim())
 
-  const modeLabel = needsUnprocessedList
-    ? 'Processing queue'
+  const modeLabel = useArchiveListing
+    ? (status === 'PROCESSING' || status === 'FAILED' ? 'Processing queue' : '')
     : searchMeta?.semantic_used
       ? 'Semantic search'
       : hasQuery
@@ -376,14 +390,20 @@ export default function DocumentsView({
           <p>Search documents by content, metadata, dates, or roll number.</p>
         </div>
         {canUpload && onOpenUpload && (
-          <button className="primary-button" onClick={onOpenUpload}><Plus size={18}/> Upload documents</button>
+          <button className="primary-button" onClick={onOpenUpload}><Plus size={18} /> Upload documents</button>
         )}
       </div>
+
+      {student && !user.identity_verified && (
+        <div className="search-error-banner" role="status" style={{ marginBottom: 16 }}>
+          Identity verification required: an administrator must verify your roll number ({user.roll_number || 'unassigned'}) in User Management before real records or CSV exports become available.
+        </div>
+      )}
 
       <section className="panel documents-panel">
         <div className="documents-toolbar">
           <div className="search-box wide-search">
-            <Search size={19}/>
+            <Search size={19} />
             <input
               ref={searchInputRef}
               aria-label="Search documents"
@@ -398,7 +418,7 @@ export default function DocumentsView({
               }}
             />
             {query ? (
-              <button aria-label="Clear search" onClick={() => { setQuery(''); setOffset(0) }}><X size={16}/></button>
+              <button aria-label="Clear search" onClick={() => { setQuery(''); setOffset(0) }}><X size={16} /></button>
             ) : (
               <kbd className="search-kbd" title="Press / to focus">/</kbd>
             )}
@@ -406,18 +426,18 @@ export default function DocumentsView({
 
           <div className="toolbar-right">
             <label className="checkbox-inline semantic-pill" title="Search by meaning and related concepts">
-              <input type="checkbox" checked={semantic} onChange={e => { setSemantic(e.target.checked); setOffset(0) }}/>
-              <Sparkles size={14}/>
+              <input type="checkbox" checked={semantic} onChange={e => { setSemantic(e.target.checked); setOffset(0) }} />
+              <Sparkles size={14} />
               <span>Semantic search</span>
             </label>
 
             <label className="select-wrap">
-              <SlidersHorizontal size={16}/>
+              <SlidersHorizontal size={16} />
               <select aria-label="Filter group" value={group} onChange={e => { setGroup(e.target.value); setOffset(0) }}>
                 <option>All groups</option>
-                {(student ? ['Students'] : ['Faculty', 'Department', 'Students', 'Needs review']).map(g => <option key={g}>{g}</option>)}
+                {groupOptions.map(g => <option key={g}>{g}</option>)}
               </select>
-              <ChevronDown size={15}/>
+              <ChevronDown size={15} />
             </label>
 
             <label className="select-wrap">
@@ -427,7 +447,7 @@ export default function DocumentsView({
                 <option value="date_asc">Doc date: Oldest</option>
                 <option value="created_desc">Recently uploaded</option>
               </select>
-              <ChevronDown size={15}/>
+              <ChevronDown size={15} />
             </label>
 
             <button
@@ -435,18 +455,12 @@ export default function DocumentsView({
               className={`secondary-button filter-toggle ${showAdvanced || activeAdvancedCount > 0 ? 'active' : ''}`}
               onClick={() => setShowAdvanced(v => !v)}
             >
-              <Filter size={15}/> Filters{activeAdvancedCount > 0 ? ` (${activeAdvancedCount})` : ''}
+              <Filter size={15} /> Filters{activeAdvancedCount > 0 ? ` (${activeAdvancedCount})` : ''}
             </button>
 
             <button className="secondary-button export-button" onClick={() => void handleExportCsv()}>
-              <ArrowDownToLine size={17}/> Export CSV
+              <ArrowDownToLine size={17} /> Export CSV
             </button>
-
-            {onOpenAssistant && (
-              <button type="button" className="primary-button" onClick={onOpenAssistant}>
-                <Sparkles size={16}/> Ask AI{selectedAssistantIds?.length ? ` (${selectedAssistantIds.length})` : ''}
-              </button>
-            )}
           </div>
         </div>
 
@@ -468,42 +482,42 @@ export default function DocumentsView({
               </select>
             </label>
             <label>Date from
-              <input placeholder="YYYY-MM-DD or DD/MM/YYYY" value={dateFrom} onChange={e => { setDateFrom(e.target.value); setOffset(0) }}/>
+              <input placeholder="YYYY-MM-DD or DD/MM/YYYY" value={dateFrom} onChange={e => { setDateFrom(e.target.value); setOffset(0) }} />
             </label>
             <label>Date to
-              <input placeholder="YYYY-MM-DD or Aug 2025" value={dateTo} onChange={e => { setDateTo(e.target.value); setOffset(0) }}/>
+              <input placeholder="YYYY-MM-DD or Aug 2025" value={dateTo} onChange={e => { setDateTo(e.target.value); setOffset(0) }} />
             </label>
             {!student && (
               <label>Student roll
-                <input placeholder="e.g. 22BTCS088" value={roll} onChange={e => { setRoll(e.target.value); setOffset(0) }}/>
+                <input placeholder="e.g. 22BTCS088" value={roll} onChange={e => { setRoll(e.target.value); setOffset(0) }} />
               </label>
             )}
             <label>Reference #
-              <input placeholder="e.g. REF-2025" value={referenceNumber} onChange={e => { setReferenceNumber(e.target.value); setOffset(0) }}/>
+              <input placeholder="e.g. REF-2025" value={referenceNumber} onChange={e => { setReferenceNumber(e.target.value); setOffset(0) }} />
             </label>
             <label>Filename
-              <input placeholder="e.g. grant.pdf" value={filename} onChange={e => { setFilename(e.target.value); setOffset(0) }}/>
+              <input placeholder="e.g. grant.pdf" value={filename} onChange={e => { setFilename(e.target.value); setOffset(0) }} />
             </label>
             {!student && (
               <>
                 <label>Min amount
-                  <input type="number" step="any" placeholder="0" value={amountMin} onChange={e => { setAmountMin(e.target.value); setOffset(0) }}/>
+                  <input type="number" step="any" placeholder="0" value={amountMin} onChange={e => { setAmountMin(e.target.value); setOffset(0) }} />
                 </label>
                 <label>Max amount
-                  <input type="number" step="any" placeholder="Any" value={amountMax} onChange={e => { setAmountMax(e.target.value); setOffset(0) }}/>
+                  <input type="number" step="any" placeholder="Any" value={amountMax} onChange={e => { setAmountMax(e.target.value); setOffset(0) }} />
                 </label>
               </>
             )}
             <div className="advanced-filters-actions">
               {isAdmin && (
                 <label className="checkbox-inline">
-                  <input type="checkbox" checked={includeArchived} onChange={e => { setIncludeArchived(e.target.checked); setOffset(0) }}/>
+                  <input type="checkbox" checked={includeArchived} onChange={e => { setIncludeArchived(e.target.checked); setOffset(0) }} />
                   <span>Include archived</span>
                 </label>
               )}
               {(hasQuery || group !== 'All groups' || activeAdvancedCount > 0 || semantic) && (
                 <button type="button" className="text-button" onClick={resetAllFilters}>
-                  <RotateCcw size={14}/> Clear all filters
+                  <RotateCcw size={14} /> Clear all filters
                 </button>
               )}
             </div>
@@ -512,7 +526,7 @@ export default function DocumentsView({
 
         {searchMeta?.semantic_fallback && searchMeta.semantic_message && (
           <div className="preview-note" style={{ marginTop: 14, marginBottom: 0 }}>
-            <Sparkles size={16}/>
+            <Sparkles size={16} />
             <span>{searchMeta.semantic_message}</span>
           </div>
         )}
@@ -530,29 +544,18 @@ export default function DocumentsView({
           <table className="doc-table">
             <thead>
               <tr>
-                {onToggleAssistantDoc && <th aria-label="Select for AI" style={{ width: 34 }} />}
                 <th>DOCUMENT</th>
                 <th>CATEGORY</th>
                 <th>DATE ADDED</th>
                 <th>STATUS</th>
-                <th aria-label="Open"/>
+                <th aria-label="Open" />
               </tr>
             </thead>
             <tbody>
               {rows.map(item => (
                 <tr key={item.id} onClick={() => onSelectDocId(item.id)} tabIndex={0} onKeyDown={e => { if (e.key === 'Enter') onSelectDocId(item.id) }}>
-                  {onToggleAssistantDoc && (
-                    <td onClick={e => e.stopPropagation()}>
-                      <input
-                        type="checkbox"
-                        aria-label={`Select ${item.name} for AI assistant`}
-                        checked={Boolean(selectedAssistantIds?.includes(item.id))}
-                        onChange={() => onToggleAssistantDoc(item.id)}
-                      />
-                    </td>
-                  )}
                   <td>
-                    <span className="table-file-icon">{item.type === 'PNG' || item.type === 'TIFF' ? <FileImage size={19}/> : <FileText size={19}/>}</span>
+                    <span className="table-file-icon">{item.type === 'PNG' || item.type === 'TIFF' ? <FileImage size={19} /> : <FileText size={19} />}</span>
                     <span className="table-filename">
                       <strong>
                         {item.name}
@@ -567,8 +570,8 @@ export default function DocumentsView({
                   </td>
                   <td><span className="table-category">{item.category}</span></td>
                   <td className="table-date">{item.date}</td>
-                  <td><span className={`table-status ${item.status === 'Classified' ? 'classified' : 'review'}`}><span/>{item.status}</span></td>
-                  <td><MoreHorizontal size={19}/></td>
+                  <td><span className={`table-status ${item.status === 'Classified' ? 'classified' : 'review'}`}><span />{item.status}</span></td>
+                  <td><MoreHorizontal size={19} /></td>
                 </tr>
               ))}
             </tbody>
@@ -577,7 +580,7 @@ export default function DocumentsView({
 
         {!loading && !rows.length && (
           <div className="empty-results">
-            <FileSearch size={28}/>
+            <FileSearch size={28} />
             <strong>No matching documents</strong>
             <p>Try another keyword, enable semantic search, or clear active filters.</p>
           </div>
@@ -591,7 +594,7 @@ export default function DocumentsView({
               disabled={offset === 0 || loading}
               onClick={() => setOffset(o => Math.max(0, o - PAGE_SIZE))}
             >
-              <ChevronLeft size={15}/> Previous
+              <ChevronLeft size={15} /> Previous
             </button>
             <span>Page {Math.floor(offset / PAGE_SIZE) + 1} of {Math.ceil(total / PAGE_SIZE)}</span>
             <button
@@ -600,7 +603,7 @@ export default function DocumentsView({
               disabled={offset + rows.length >= total || loading}
               onClick={() => setOffset(o => o + PAGE_SIZE)}
             >
-              Next <ChevronRight size={15}/>
+              Next <ChevronRight size={15} />
             </button>
           </div>
         )}

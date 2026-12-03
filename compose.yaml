@@ -31,7 +31,12 @@ services:
     environment:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-campusvault}:${POSTGRES_PASSWORD:-campusvault_dev_pw}@db:5432/${POSTGRES_DB:-campusvault}
       JWT_SECRET: ${JWT_SECRET:-dev-only-jwt-secret-change-in-production-32bytes}
-    command: ["python", "-m", "app.db", "init"]
+      SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:-AdminDemo!2025}
+      SEED_STAFF_PASSWORD: ${SEED_STAFF_PASSWORD:-StaffDemo!2025}
+      SEED_FACULTY_PASSWORD: ${SEED_FACULTY_PASSWORD:-FacultyDemo!2025}
+      SEED_VIEWER_PASSWORD: ${SEED_VIEWER_PASSWORD:-ViewerDemo!2025}
+      SEED_STUDENT_PASSWORD: ${SEED_STUDENT_PASSWORD:-StudentDemo!2025}
+    command: ["sh", "-c", "python -m app.db init && python -m app.db seed"]
 
   api:
     build:
