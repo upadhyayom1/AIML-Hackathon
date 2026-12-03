@@ -269,10 +269,18 @@ function formatRelationType(type: string) {
 type KnowledgeGraphProps = {
   token: string
   onOpenDocumentId: (docId: string) => void
+  onAddDocumentsToAssistant?: (docIds: string[]) => void
+  focusDocumentId?: string | null
   onNotice?: (message: string) => void
 }
 
-export default function KnowledgeGraph({ token, onOpenDocumentId, onNotice }: KnowledgeGraphProps) {
+export default function KnowledgeGraph({
+  token,
+  onOpenDocumentId,
+  onAddDocumentsToAssistant,
+  focusDocumentId,
+  onNotice,
+}: KnowledgeGraphProps) {
   const [rawNodes, setRawNodes] = useState<GraphNodeOut[]>([])
   const [edges, setEdges] = useState<GraphEdgeOut[]>([])
   const [positions, setPositions] = useState<Record<string, Point>>({})
@@ -336,6 +344,14 @@ export default function KnowledgeGraph({ token, onOpenDocumentId, onNotice }: Kn
     }
   }, [])
 
+  useEffect(() => {
+    if (!focusDocumentId || !edges.length) return
+    const matchEdge = edges.find(e => e.evidence.some(ev => ev.document_id === focusDocumentId))
+    if (matchEdge) {
+      setSelectedId(matchEdge.source)
+    }
+  }, [focusDocumentId, edges])
+
   const nodes = useMemo<LayoutNode[]>(() => {
     return rawNodes.map((node, index) => {
       const pos = positions[node.id] ?? {
@@ -350,7 +366,6 @@ export default function KnowledgeGraph({ token, onOpenDocumentId, onNotice }: Kn
       }
     })
   }, [rawNodes, positions])
-
   const nodeById = useMemo(() => new Map(nodes.map(n => [n.id, n])), [nodes])
   const edgeById = useMemo(() => new Map(edges.map(e => [e.id, e])), [edges])
 
@@ -821,6 +836,18 @@ export default function KnowledgeGraph({ token, onOpenDocumentId, onNotice }: Kn
                     </button>
                   ))}
                 </div>
+                {onAddDocumentsToAssistant && (
+                  <button
+                    type="button"
+                    className="kg-pdf-link"
+                    style={{ marginTop: 6, background: '#e7f1ec', color: '#1a4b3d', fontWeight: 600 }}
+                    onClick={() => onAddDocumentsToAssistant(nodeEvidenceDocs.map(ev => ev.document_id))}
+                  >
+                    <span className="kg-relation-icon document"><Sparkles size={15} /></span>
+                    <span><strong>Ask AI about linked PDF{nodeEvidenceDocs.length === 1 ? '' : 's'} ({nodeEvidenceDocs.length})</strong></span>
+                    <ChevronRight size={14} />
+                  </button>
+                )}
               </>
             )}
           </div>

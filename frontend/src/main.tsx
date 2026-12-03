@@ -2,10 +2,11 @@ import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Activity, Archive, Check, ChevronRight, CircleHelp, CloudUpload, FileImage, FileSearch, FileText, FolderClosed, LayoutDashboard, Link2, LogOut, Menu, MoreHorizontal, Plus, Settings2, ShieldCheck, X } from 'lucide-react'
 import './style.css'
-import { api, ApiError, type AuthUser, type DocumentOut, type HealthResponse } from './api'
+import { api, ApiError, type AssistantCitation, type AuthUser, type DocumentOut, type HealthResponse } from './api'
 import AdminPanel from './AdminPanel'
 import AuditView from './AuditView'
 import AuthPage from './AuthPage'
+import DocumentAssistant, { MAX_ASSISTANT_DOCS, type ChatMessageItem } from './DocumentAssistant'
 import DocumentDrawer from './DocumentDrawer'
 import DocumentsView from './DocumentsView'
 import KnowledgeGraph from './KnowledgeGraph'
@@ -110,7 +111,55 @@ function App() {
   const [dataTick, setDataTick] = useState(0)
 
   const [selectedDocId, setSelectedDocId] = useState<string | null>(null)
+  const [drawerInitialTab, setDrawerInitialTab] = useState<'overview' | 'pages'>('overview')
+  const [drawerInitialPage, setDrawerInitialPage] = useState(1)
+  const [drawerHighlight, setDrawerHighlight] = useState<string | undefined>(undefined)
+  const [graphFocusDocId, setGraphFocusDocId] = useState<string | null>(null)
+
+  // Shared Agentic AI Assistant state (preserved across Documents & Knowledge Graph pages)
+  const [assistantOpen, setAssistantOpen] = useState(false)
+  const [assistantMinimized, setAssistantMinimized] = useState(false)
+  const [assistantDocIds, setAssistantDocIds] = useState<string[]>([])
+  const [assistantIncludeConnected, setAssistantIncludeConnected] = useState(false)
+  const [assistantMessages, setAssistantMessages] = useState<ChatMessageItem[]>([])
   const [notice, setNotice] = useState('')
+
+  function openDocumentDefault(docId: string) {
+    setDrawerInitialTab('overview')
+    setDrawerInitialPage(1)
+    setDrawerHighlight(undefined)
+    setSelectedDocId(docId)
+  }
+
+  function handleToggleAssistantDoc(docId: string) {
+    setAssistantDocIds(prev => {
+      if (prev.includes(docId)) return prev.filter(id => id !== docId)
+      if (prev.length >= MAX_ASSISTANT_DOCS) {
+        setNotice(`Maximum ${MAX_ASSISTANT_DOCS} documents can be selected for the AI assistant.`)
+        return prev
+      }
+      return [...prev, docId]
+    })
+  }
+
+  function handleAddDocsToAssistant(docIds: string[]) {
+    setAssistantDocIds(prev => {
+      const merged = Array.from(new Set([...prev, ...docIds])).slice(0, MAX_ASSISTANT_DOCS)
+      return merged
+    })
+    setAssistantOpen(true)
+    setAssistantMinimized(false)
+  }
+
+  function handleOpenCitation(citation: AssistantCitation) {
+    setDrawerInitialTab('pages')
+    setDrawerInitialPage(Math.max(1, citation.page_number))
+    setDrawerHighlight(citation.excerpt)
+    setSelectedDocId(citation.document_id)
+    if (view === 'Related records') {
+      setGraphFocusDocId(citation.document_id)
+    }
+  }
 
   useEffect(() => {
     if (!token) {
@@ -419,8 +468,11 @@ function App() {
             initialGroup={group}
             dataTick={dataTick}
             onOpenUpload={canUpload ? () => navigate('Upload lab') : undefined}
-            onSelectDocId={id => setSelectedDocId(id)}
+            onSelectDocId={id => openDocumentDefault(id)}
             onNotice={setNotice}
+            selectedAssistantIds={assistantDocIds}
+            onToggleAssistantDoc={handleToggleAssistantDoc}
+            onOpenAssistant={() => { setAssistantOpen(true); setAssistantMinimized(false) }}
           />
         )}
 
@@ -446,7 +498,9 @@ function App() {
         {view === 'Related records' && canViewGraph && (
           <KnowledgeGraph
             token={token}
-            onOpenDocumentId={id => setSelectedDocId(id)}
+            onOpenDocumentId={id => openDocumentDefault(id)}
+            onAddDocumentsToAssistant={handleAddDocsToAssistant}
+            focusDocumentId={graphFocusDocId}
             onNotice={setNotice}
           />
         )}
@@ -470,14 +524,37 @@ function App() {
       </main>
     </div>
 
+    {(view === 'Documents' || view === 'Related records') && (
+      <DocumentAssistant
+        token={token}
+        user={user}
+        availableDocs={docs}
+        selectedDocIds={assistantDocIds}
+        onChangeSelectedDocIds={setAssistantDocIds}
+        open={assistantOpen}
+        minimized={assistantMinimized}
+        onSetOpen={setAssistantOpen}
+        onSetMinimized={setAssistantMinimized}
+        includeConnected={assistantIncludeConnected}
+        onChangeIncludeConnected={setAssistantIncludeConnected}
+        messages={assistantMessages}
+        onChangeMessages={setAssistantMessages}
+        onOpenCitation={handleOpenCitation}
+        onNotice={setNotice}
+      />
+    )}
+
     {selectedDocId && (
       <DocumentDrawer
         token={token}
         user={user}
         docId={selectedDocId}
         includeArchived={isAdmin}
+        initialTab={drawerInitialTab}
+        initialPage={drawerInitialPage}
+        highlightExcerpt={drawerHighlight}
         onClose={() => setSelectedDocId(null)}
-        onSelectDocId={id => setSelectedDocId(id)}
+        onSelectDocId={id => openDocumentDefault(id)}
         onChanged={() => setDataTick(t => t + 1)}
         onNotice={setNotice}
       />
