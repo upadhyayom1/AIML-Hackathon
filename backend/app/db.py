@@ -123,7 +123,7 @@ class Settings(BaseSettings):
     jwt_ttl_minutes: int = 60
     storage_dir: str = "./storage"
     model_dir: str = "./models"
-    cors_origins: str = "http://localhost:5173"
+    cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
     max_file_bytes: int = 52428800
     max_batch: int = 20
     max_pages: int = 200
