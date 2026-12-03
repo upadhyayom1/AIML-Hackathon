@@ -10,7 +10,7 @@ CREATE TABLE IF NOT EXISTS users (
     username TEXT NOT NULL UNIQUE,
     password_hash TEXT NOT NULL,
     display_name TEXT NOT NULL,
-    role TEXT NOT NULL CHECK (role IN ('ADMIN', 'FACULTY', 'STAFF', 'VIEWER', 'STUDENT')),
+    role TEXT NOT NULL CHECK (role IN ('ADMIN', 'STUDENT')),
     roll_number TEXT UNIQUE,
     active BOOLEAN NOT NULL DEFAULT TRUE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),

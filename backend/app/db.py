@@ -20,7 +20,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship, sessionmaker
 
-ROLES = ("ADMIN", "FACULTY", "STAFF", "VIEWER", "STUDENT")
+ROLES = ("ADMIN", "STUDENT")
 GROUPS = ("FACULTY", "DEPARTMENT", "STUDENT", "UNKNOWN")
 SENSITIVITIES = ("PUBLIC", "INTERNAL", "RESTRICTED", "CONFIDENTIAL", "UNKNOWN")
 DOCUMENT_STATUSES = ("PROCESSING", "READY", "NEEDS_REVIEW", "FAILED")
@@ -131,9 +131,6 @@ class Settings(BaseSettings):
     semantic_timeout_seconds: float = 5.0
 
     seed_admin_password: str = "AdminDemo!2025"
-    seed_staff_password: str = "StaffDemo!2025"
-    seed_faculty_password: str = "FacultyDemo!2025"
-    seed_viewer_password: str = "ViewerDemo!2025"
     seed_student_password: str = "StudentDemo!2025"
 
     def cors_origin_list(self) -> list[str]:
@@ -557,10 +554,7 @@ def seed_demo_users(database_url: str | None = None) -> list[dict[str, str]]:
     settings = get_settings()
     factory = get_session_factory(database_url)
     demo_specs = [
-        ("admin", settings.seed_admin_password, "System Administrator", "ADMIN", None),
-        ("staff", settings.seed_staff_password, "Department Staff", "STAFF", None),
-        ("faculty", settings.seed_faculty_password, "Faculty Member", "FACULTY", None),
-        ("viewer", settings.seed_viewer_password, "Department Viewer", "VIEWER", None),
+        ("admin", settings.seed_admin_password, "Department Administrator", "ADMIN", None),
         ("student1", settings.seed_student_password, "Student One", "STUDENT", "22BTCS088"),
         ("student2", settings.seed_student_password, "Student Two", "STUDENT", "22BTCS099"),
     ]

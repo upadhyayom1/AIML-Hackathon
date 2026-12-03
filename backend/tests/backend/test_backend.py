@@ -148,18 +148,12 @@ def test_auth_login_roles_expired_disabled_and_rate_limit(env_setup):
     assert bad.status_code == 401
     assert bad.json()["code"] == "INVALID_CREDENTIALS"
 
-    # Successful login for all 5 roles
+    # Successful login for ADMIN (department) and STUDENT roles
     admin_login = _login(client, "admin", "AdminDemo!2025")
-    staff_login = _login(client, "staff", "StaffDemo!2025")
-    faculty_login = _login(client, "faculty", "FacultyDemo!2025")
-    viewer_login = _login(client, "viewer", "ViewerDemo!2025")
     stu1_login = _login(client, "student1", "StudentDemo!2025")
     stu2_login = _login(client, "student2", "StudentDemo!2025")
 
     assert admin_login["user"]["role"] == "ADMIN"
-    assert staff_login["user"]["role"] == "STAFF"
-    assert faculty_login["user"]["role"] == "FACULTY"
-    assert viewer_login["user"]["role"] == "VIEWER"
     assert stu1_login["user"]["role"] == "STUDENT"
     assert stu1_login["user"]["roll_number"] == "22BTCS088"
     assert stu2_login["user"]["roll_number"] == "22BTCS099"
@@ -180,7 +174,7 @@ def test_auth_login_roles_expired_disabled_and_rate_limit(env_setup):
     assert client.get("/api/auth/me", headers=_auth_header(expired_token)).status_code == 401
 
     # Non-admin user admin attempts rejected
-    assert client.get("/api/users", headers=_auth_header(staff_login["access_token"])).status_code == 403
+    assert client.get("/api/users", headers=_auth_header(stu1_login["access_token"])).status_code == 403
     assert (
         client.post(
             "/api/users",
@@ -203,7 +197,8 @@ def test_auth_login_roles_expired_disabled_and_rate_limit(env_setup):
             "username": "newuser",
             "password": "StrongPassword!1",
             "display_name": "New User",
-            "role": "VIEWER",
+            "role": "STUDENT",
+            "roll_number": "22BTCS150",
         },
     )
     assert created.status_code == 201
@@ -211,16 +206,16 @@ def test_auth_login_roles_expired_disabled_and_rate_limit(env_setup):
     new_login = _login(client, "newuser", "StrongPassword!1")
     new_tok = new_login["access_token"]
 
-    # Promote to STAFF via admin PATCH; existing token reflects new DB role immediately
+    # Promote to ADMIN via admin PATCH; existing token reflects new DB role immediately
     patched = client.patch(
         f"/api/users/{new_uid}",
         headers=_auth_header(admin_login["access_token"]),
-        json={"role": "STAFF"},
+        json={"role": "ADMIN", "roll_number": None},
     )
     assert patched.status_code == 200
     me = client.get("/api/auth/me", headers=_auth_header(new_tok))
     assert me.status_code == 200
-    assert me.json()["role"] == "STAFF"
+    assert me.json()["role"] == "ADMIN"
 
     # Disable account -> existing JWT immediately rejected & login rejected
     disabled = client.patch(

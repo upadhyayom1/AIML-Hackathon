@@ -158,9 +158,10 @@ function App() {
   }, [token, user, view])
 
   const student = user?.role === 'STUDENT'
-  const canUpload = user ? ['ADMIN', 'STAFF', 'FACULTY'].includes(user.role) : false
-  const canReview = user ? ['ADMIN', 'STAFF'].includes(user.role) : false
-  const canViewGraph = Boolean(user && !student)
+  const isAdmin = user?.role === 'ADMIN'
+  const canUpload = isAdmin
+  const canReview = isAdmin
+  const canViewGraph = isAdmin
 
   const allowedViews = useMemo<View[]>(() => {
     if (!user) return ['Overview']
@@ -202,7 +203,12 @@ function App() {
     if (!allowedViews.includes(view)) setView('Overview')
     setSelected(null)
   }, [allowedViews, view])
-  useEffect(() => { if (!notice) return; const timer = window.setTimeout(() => setNotice(''), 5000); return () => window.clearTimeout(timer) }, [notice])
+
+  useEffect(() => {
+    if (!notice) return
+    const timer = window.setTimeout(() => setNotice(''), 5000)
+    return () => window.clearTimeout(timer)
+  }, [notice])
   useEffect(() => {
     if (!profileMenuOpen) return
     const onMouseDown = (event: MouseEvent) => {
@@ -241,7 +247,7 @@ function App() {
 
   function navigate(next: View) {
     if (!allowedViews.includes(next)) {
-      setNotice('Access restricted for your current role.')
+      setNotice('Access denied for your current RBAC role.')
       return
     }
     setView(next)
@@ -286,7 +292,7 @@ function App() {
               aria-label={label}
               onClick={() => navigate(label)}
             >
-              <Icon size={19} strokeWidth={1.8} />
+              <Icon size={19} strokeWidth={1.8}/>
               <span>{label}</span>
               {label === 'Needs review' && reviewCount > 0 && <span className="nav-count">{reviewCount}</span>}
             </button>
@@ -307,7 +313,7 @@ function App() {
                 className={`profile-menu-item ${view === 'Settings' ? 'selected' : ''}`}
                 onClick={() => navigate('Settings')}
               >
-                <Settings2 size={16} strokeWidth={1.8} />
+                <Settings2 size={16} strokeWidth={1.8}/>
                 <span>Settings</span>
               </button>
               <button
@@ -332,15 +338,15 @@ function App() {
               aria-haspopup="menu"
               onClick={() => setProfileMenuOpen(open => !open)}
             >
-              <MoreHorizontal size={18} />
+              <MoreHorizontal size={18}/>
             </button>
           </div>
         </div>
       </aside>
     </div>
-    {menuOpen && <button className="scrim" aria-label="Close navigation" onClick={() => setMenuOpen(false)} />}
+    {menuOpen && <button className="scrim" aria-label="Close navigation" onClick={() => setMenuOpen(false)}/>}
     <div className={`main-column ${view === 'Related records' ? 'graph-mode' : ''}`}>
-      <button className="mobile-menu icon-button" aria-label="Open navigation" onClick={() => setMenuOpen(true)}><Menu size={20} /></button>
+      <button className="mobile-menu icon-button" aria-label="Open navigation" onClick={() => setMenuOpen(true)}><Menu size={20}/></button>
       <main>
         {view === 'Overview' && <>
           <div className="page-heading">
@@ -352,9 +358,9 @@ function App() {
             {canUpload && <button className="primary-button" onClick={() => navigate('Upload lab')}><Plus size={18}/> Upload documents</button>}
           </div>
           <div className="stats-grid">
-            <Metric label="Visible documents" value={String(visibleRecords.length)} change={student ? 'Matched to your roll number' : 'Across your access scope'} icon={<FolderClosed size={20}/>} tone="blue"/>
+            <Metric label="Visible documents" value={String(visibleRecords.length)} change={student ? 'Matched to your roll number' : 'Across your RBAC scope'} icon={<FolderClosed size={20}/>} tone="blue"/>
             <Metric label="Classified" value={String(visibleRecords.filter(r => r.status === 'Classified').length)} change="Indexed in archive" icon={<Check size={20}/>} tone="olive"/>
-            <Metric label="Needs review" value={canReview ? String(reviewCount) : '—'} change={canReview ? 'Awaiting verification' : 'Restricted to Staff/Admin'} icon={<FileSearch size={20}/>} tone="amber"/>
+            <Metric label="Needs review" value={canReview ? String(reviewCount) : '—'} change={canReview ? 'Awaiting verification' : 'Department Admin only'} icon={<FileSearch size={20}/>} tone="amber"/>
             <Metric label="Portal access" value={user.role} change={portalLabel} icon={<Archive size={20}/>} tone="rose"/>
           </div>
           <div className="overview-grid">
@@ -381,7 +387,7 @@ function App() {
                     <span><strong>{item.category}</strong><small>{item.name}</small></span>
                     <time>{item.date}</time>
                   </div>
-                )) : <div className="empty-manifest">No visible documents in your scope yet.</div>}
+                )) : <div className="empty-manifest">No visible documents in your RBAC scope yet.</div>}
               </div>
               <button className="activity-all" onClick={() => navigate('Documents')}>View all documents <ChevronRight size={16}/></button>
             </section>
@@ -398,7 +404,7 @@ function App() {
           <div className="page-heading compact"><div><div className="eyebrow">DOCUMENT ARCHIVE</div><h1>Documents</h1><p>Search, filter, and inspect department records.</p></div>{canUpload && <button className="primary-button" onClick={() => navigate('Upload lab')}><Plus size={18}/> Upload documents</button>}</div>
           <section className="panel documents-panel">
             <div className="documents-toolbar">
-              <div className="search-box"><Search size={19} /><input aria-label="Search documents" placeholder="Search documents, dates, people..." value={query} onChange={e => setQuery(e.target.value)} />{query && <button aria-label="Clear search" onClick={() => setQuery('')}><X size={16} /></button>}</div>
+              <div className="search-box"><Search size={19}/><input aria-label="Search documents" placeholder="Search documents, dates, people..." value={query} onChange={e => setQuery(e.target.value)}/>{query && <button aria-label="Clear search" onClick={() => setQuery('')}><X size={16}/></button>}</div>
               <div className="toolbar-right">
                 <label className="select-wrap"><SlidersHorizontal size={17}/><select aria-label="Filter group" value={group} onChange={e => setGroup(e.target.value)}><option>All groups</option>{(student ? ['Students'] : ['Faculty', 'Department', 'Students', 'Needs review']).map(g => <option key={g}>{g}</option>)}</select><ChevronDown size={15}/></label>
                 <button className="secondary-button export-button" onClick={exportCsv}><ArrowDownToLine size={17}/> Export CSV</button>
@@ -448,7 +454,7 @@ function App() {
         </>}
       </main>
     </div>
-    {selected && <div className="drawer-backdrop" onMouseDown={() => setSelected(null)}><aside className="detail-drawer" onMouseDown={e => e.stopPropagation()}><div className="drawer-top"><span>DOCUMENT DETAILS</span><button className="icon-button" aria-label="Close details" onClick={() => setSelected(null)}><X size={20}/></button></div><div className="detail-file"><span className="file-icon large"><FileText size={27}/></span><h2>{selected.name}</h2><p>{selected.id ? `Record ID: ${selected.id}` : `${selected.type} document · ${selected.owner}`}</p></div><div className="detail-section"><h3>Document information</h3>{[['Category', selected.category], ['Group', selected.group], ['Date added', selected.date], ['Owner', selected.owner], ['Status', selected.status], ['Access', selected.restricted ? 'Restricted (Staff only)' : selected.studentAllowed ? 'Staff & Students' : 'Staff only']].map(([label, value]) => <div className="detail-row" key={label}><span>{label}</span><strong>{value}</strong></div>)}</div><div className="detail-message"><LockKeyhole size={18}/><span>{selected.restricted ? 'Restricted record. Access is limited to authorized department staff.' : `Document access and file downloads are scoped to your ${user.role} role.`}</span></div></aside></div>}
+    {selected && <div className="drawer-backdrop" onMouseDown={() => setSelected(null)}><aside className="detail-drawer" onMouseDown={e => e.stopPropagation()}><div className="drawer-top"><span>DOCUMENT DETAILS</span><button className="icon-button" aria-label="Close details" onClick={() => setSelected(null)}><X size={20}/></button></div><div className="detail-file"><span className="file-icon large"><FileText size={27}/></span><h2>{selected.name}</h2><p>{selected.id ? `Record ID: ${selected.id}` : `${selected.type} document · ${selected.owner}`}</p></div><div className="detail-section"><h3>Document information</h3>{[['Category', selected.category], ['Group', selected.group], ['Date added', selected.date], ['Owner', selected.owner], ['Status', selected.status], ['Access', selected.restricted ? 'Restricted (Admin only)' : selected.studentAllowed ? 'Admin & Students' : 'Admin only']].map(([label, value]) => <div className="detail-row" key={label}><span>{label}</span><strong>{value}</strong></div>)}</div><div className="detail-message"><LockKeyhole size={18}/><span>{selected.restricted ? 'Restricted record. Access is limited to authorized department administrators.' : `Document access and file downloads are scoped to your ${user.role} role.`}</span></div></aside></div>}
     {notice && <div className="toast" role="status"><CircleHelp size={18}/><span>{notice}</span><button aria-label="Dismiss" onClick={() => setNotice('')}><X size={17}/></button></div>}
   </div>
 }
