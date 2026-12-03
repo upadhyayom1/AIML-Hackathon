@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties, type ChangeEvent, type DragEvent } from 'react'
-import { ArrowDown, Check, CloudUpload, FileImage, FileText, FlaskConical, RotateCcw, ShieldAlert, Sparkles, Trash2, X } from 'lucide-react'
+import { ArrowDown, Check, ChevronDown, CloudUpload, FileImage, FileText, FlaskConical, Trash2, X } from 'lucide-react'
 import './upload-lab.css'
 
 type Destination = 'faculty' | 'department' | 'students' | 'review'
@@ -39,10 +39,13 @@ export default function UploadLab() {
   const [running, setRunning] = useState(false)
   const [dragging, setDragging] = useState(false)
   const [skipMotion, setSkipMotion] = useState(false)
-  const [message, setMessage] = useState('Add documents or load the sample batch to see the sorting flow.')
+  const [message, setMessage] = useState('Drop files here or load a sample batch.')
   const [landing, setLanding] = useState<Destination | null>(null)
+  const [selectedBin, setSelectedBin] = useState<Destination | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const sceneRef = useRef<HTMLDivElement>(null)
+  const mouthRef = useRef<HTMLDivElement>(null)
+  const neckRef = useRef<HTMLDivElement>(null)
   const cardRefs = useRef(new Map<string, HTMLDivElement>())
   const binRefs = useRef(new Map<Destination, HTMLElement>())
   const aliveRef = useRef(true)
@@ -81,32 +84,41 @@ export default function UploadLab() {
   }
 
   async function moveCard(item: IntakeFile, index: number) {
-    await pause(index * 140)
+    const reducedMotion = skipMotion || window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    await pause(reducedMotion ? 0 : index * 145)
     if (!aliveRef.current) return
     const result = classifyDemo(item.file)
     const element = cardRefs.current.get(item.id)
     const scene = sceneRef.current
+    const mouth = mouthRef.current
+    const neck = neckRef.current
     const target = binRefs.current.get(result.destination)
     setFiles(current => current.map(entry => entry.id === item.id ? { ...entry, phase: 'moving' } : entry))
-    if (element && scene && target && !skipMotion && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    if (element && scene && mouth && neck && target && !reducedMotion) {
       const from = element.getBoundingClientRect()
-      const sceneBox = scene.getBoundingClientRect()
+      const mouthBox = mouth.getBoundingClientRect()
+      const neckBox = neck.getBoundingClientRect()
       const binBox = target.getBoundingClientRect()
       const startX = from.left + from.width / 2
       const startY = from.top + from.height / 2
-      const mouthX = sceneBox.left + sceneBox.width / 2
-      const mouthY = sceneBox.top + (window.innerWidth <= 760 ? sceneBox.height - 290 : 147)
-      const neckY = sceneBox.top + (window.innerWidth <= 760 ? sceneBox.height - 78 : 425)
+      const mouthX = mouthBox.left + mouthBox.width / 2
+      const mouthY = mouthBox.top + mouthBox.height / 2
+      const neckX = neckBox.left + neckBox.width / 2
+      const neckY = neckBox.top + neckBox.height / 2
       const endX = binBox.left + binBox.width / 2
-      const endY = binBox.top + Math.min(82, binBox.height / 2)
-      const frame = (x: number, y: number, scale: number, opacity: number, offset: number) => ({ transform: `translate(${x - startX}px, ${y - startY}px) scale(${scale})`, opacity, offset })
+      const endY = binBox.top + Math.min(128, binBox.height * .58)
+      const orbit = Math.min(mouthBox.width * .25, 92)
+      const frame = (x: number, y: number, scale: number, angle: number, opacity: number, offset: number) => ({ transform: `translate(${x - startX}px, ${y - startY}px) rotate(${angle}deg) scale(${scale})`, opacity, offset })
       const animation = element.animate([
-        frame(startX, startY, 1, 1, 0),
-        frame(mouthX, mouthY, .82, 1, .28),
-        frame(mouthX, neckY, .48, 1, .62),
-        frame(endX, endY, .58, 1, .9),
-        frame(endX, endY, .32, 0, 1),
-      ], { duration: 1750, easing: 'cubic-bezier(.37,.02,.35,1)', fill: 'forwards' })
+        frame(startX, startY, 1, 0, 1, 0),
+        frame(mouthX, mouthY, .8, -16, 1, .18),
+        frame(mouthX + orbit, mouthY + 52, .72, 38, 1, .31),
+        frame(mouthX - orbit * .76, mouthY + 112, .62, 170, 1, .45),
+        frame(mouthX + orbit * .48, mouthY + 172, .5, 290, 1, .59),
+        frame(neckX, neckY, .42, 360, 1, .73),
+        frame(endX, endY, .55, 376, 1, .93),
+        frame(endX, endY, .26, 380, 0, 1),
+      ], { duration: 2500, easing: 'cubic-bezier(.42,.02,.45,1)', fill: 'forwards' })
       animationsRef.current.push(animation)
       try { await animation.finished } catch { /* Component was unmounted. */ }
       animationsRef.current = animationsRef.current.filter(entry => entry !== animation)
@@ -126,26 +138,26 @@ export default function UploadLab() {
     if (aliveRef.current) { setRunning(false); setMessage(`Demo complete. ${staged.length} document${staged.length === 1 ? '' : 's'} collected below.`) }
   }
 
-  const slot = (index: number): CSSProperties => ({ '--slot-x': `${[13, 29, 71, 87][index % 4]}%`, '--slot-y': `${19 + Math.floor(index / 4) * 20}%` } as CSSProperties)
+  const slot = (index: number): CSSProperties => ({ '--slot-x': `${[12, 29, 71, 88][index % 4]}%`, '--slot-y': `${23 + Math.floor(index / 4) * 25}%` } as CSSProperties)
   const onFileChange = (event: ChangeEvent<HTMLInputElement>) => { if (event.target.files) addFiles(event.target.files); event.target.value = '' }
   const onDrop = (event: DragEvent<HTMLDivElement>) => { event.preventDefault(); setDragging(false); if (event.dataTransfer.files.length) addFiles(event.dataTransfer.files) }
 
   return <div className="intake-page">
-    <div className="intake-heading"><div><div className="eyebrow">DOCUMENT PROCESSING LAB</div><h1>Document intake</h1><p>Drop a batch into the funnel. Watch each file find its destination.</p></div><span className="intake-demo-badge"><FlaskConical size={15}/> DEMO CLASSIFIER</span></div>
-    <div className="intake-topline"><div className="intake-steps"><span><i>01</i> Stage documents</span><b/><span><i>02</i> Dump into intake</span><b/><span><i>03</i> Collect by category</span></div><div className="intake-options"><label><input type="checkbox" checked={skipMotion} onChange={event => setSkipMotion(event.target.checked)}/> Skip animations</label></div></div>
     <input ref={inputRef} className="visually-hidden" type="file" multiple accept=".pdf,.png,.jpg,.jpeg,.tif,.tiff,.webp" onChange={onFileChange}/>
+    <header className="intake-heading">
+      <div><span className="intake-kicker">DOCUMENT INTAKE <span className="intake-kicker-dot"/> DEMO MODE</span><h1>Drop. Sort. Discover.</h1></div>
+      <div className="intake-header-actions"><button className="intake-example-button" disabled={running || files.filter(item => item.phase !== 'sorted').length >= LIMIT} onClick={loadExamples}><FlaskConical size={16}/> Try sample batch</button><button className="intake-add-button" disabled={running} onClick={() => inputRef.current?.click()}><CloudUpload size={17}/> Add documents</button></div>
+    </header>
     <div className={`funnel-scene ${dragging ? 'is-dragging' : ''} ${running ? 'is-running' : ''}`} ref={sceneRef} onDragOver={event => { event.preventDefault(); if (!running) setDragging(true) }} onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setDragging(false) }} onDrop={onDrop}>
-      <div className="scene-grain"/><div className="scene-glow"/>
-      <div className="funnel-art" aria-hidden="true"><div className="funnel-halo"/><div className="funnel-rim"><span/></div><div className="funnel-glass"><span className="funnel-ring ring-a"/><span className="funnel-ring ring-b"/><span className="funnel-ring ring-c"/><div className="funnel-core"><Sparkles size={22}/></div></div><div className="funnel-neck"><span/></div><div className="funnel-base"/></div>
-      <div className="funnel-caption"><span>INTAKE CHAMBER</span><strong>{running ? 'Sorting documents' : 'Ready for documents'}</strong><small>{running ? 'Following each file to its destination' : 'PDF and image files · up to 12 at a time'}</small></div>
-      <div className="stage-grid">{files.filter(item => item.phase !== 'sorted').map(item => <div key={item.id} className={`funnel-card ${item.phase === 'moving' ? 'is-moving' : ''}`} style={slot(item.slot)} ref={element => { if (element) cardRefs.current.set(item.id, element); else cardRefs.current.delete(item.id) }}><span className="funnel-file-icon">{/\.(pdf)$/i.test(item.file.name) ? <FileText size={20}/> : <FileImage size={20}/>}</span><span className="funnel-file-info"><strong title={item.file.name}>{item.file.name}</strong><small>{item.demo ? 'Sample · ' : ''}{sizeOf(item.file.size)}</small></span>{item.phase === 'staged' && <button aria-label={`Remove ${item.file.name}`} onClick={() => setFiles(current => current.filter(entry => entry.id !== item.id))}><X size={14}/></button>}</div>)}</div>
-      {!files.some(item => item.phase !== 'sorted') && !running && <div className="funnel-empty-hint"><CloudUpload size={18}/> Drag files anywhere into this space</div>}
-      {dragging && <div className="funnel-drop-cover"><CloudUpload size={34}/><strong>Release to stage documents</strong></div>}
+      <div className="funnel-atmosphere" aria-hidden="true"/>
+      <div className="stage-grid">{files.filter(item => item.phase !== 'sorted').map(item => <div key={item.id} className={`funnel-card ${item.phase === 'moving' ? 'is-moving' : ''}`} style={slot(item.slot)} ref={element => { if (element) cardRefs.current.set(item.id, element); else cardRefs.current.delete(item.id) }}><span className="funnel-file-icon">{/\.pdf$/i.test(item.file.name) ? <FileText size={19}/> : <FileImage size={19}/>}</span><span className="funnel-file-info"><strong title={item.file.name}>{item.file.name}</strong><small>{item.demo ? 'Sample · ' : ''}{sizeOf(item.file.size)}</small></span>{item.phase === 'staged' && <button aria-label={`Remove ${item.file.name}`} onClick={() => setFiles(current => current.filter(entry => entry.id !== item.id))}><X size={14}/></button>}</div>)}</div>
+      <div className="funnel-art" aria-hidden="true"><div className="funnel-back-glow"/><div className="funnel-glass"><span className="funnel-shine"/><span className="funnel-orbit orbit-one"/><span className="funnel-orbit orbit-two"/><span className="funnel-orbit orbit-three"/><span className="funnel-scan"/></div><div className="funnel-rim" ref={mouthRef}><span/></div><div className="funnel-neck" ref={neckRef}><span/></div><div className="funnel-base"/></div>
+      {!files.some(item => item.phase !== 'sorted') && !running && <div className="funnel-empty-hint"><CloudUpload size={17}/><span>Drag PDFs or images here</span></div>}
+      {dragging && <div className="funnel-drop-cover"><CloudUpload size={33}/><strong>Release to stage files</strong></div>}
     </div>
-    <div className="intake-actions"><div><button className="intake-add-button" disabled={running} onClick={() => inputRef.current?.click()}><CloudUpload size={17}/> Add documents</button><button className="intake-example-button" disabled={running || files.filter(item => item.phase !== 'sorted').length >= LIMIT} onClick={loadExamples}><FlaskConical size={16}/> Load sample batch</button>{staged.length > 0 && <button className="intake-clear-button" disabled={running} onClick={() => { setFiles(current => current.filter(item => item.phase === 'sorted')); setMessage('Staged documents cleared.') }}><Trash2 size={16}/> Clear staged</button>}</div><button className="intake-dump-button" disabled={!staged.length || running} onClick={() => void dump()}><ArrowDown size={18}/>{running ? 'Sorting batch…' : `Dump ${staged.length} document${staged.length === 1 ? '' : 's'}`}</button></div>
-    <div className="intake-status" role="status"><span className={running ? 'working' : ''}>{running ? <RotateCcw size={16}/> : sorted.length ? <Check size={16}/> : <Sparkles size={16}/>}</span><p>{message}</p><strong>{staged.length} staged · {sorted.length} collected</strong></div>
-    <div className="collection-heading"><div><div className="eyebrow">SORTED DESTINATIONS</div><h2>Collection containers</h2><p>Each arrived document appears in its assigned container.</p></div><span>{sorted.length} collected</span></div>
-    <div className="collection-grid">{GROUPS.map(group => { const collected = sorted.filter(item => item.destination === group.id); return <section key={group.id} className={`collection-bin bin-${group.id} ${landing === group.id ? 'is-landing' : ''}`} ref={element => { if (element) binRefs.current.set(group.id, element); else binRefs.current.delete(group.id) }}><div className="bin-top"><span className="bin-mark">{group.id === 'review' ? <ShieldAlert size={19}/> : group.mark}</span><span className="bin-count">{collected.length}</span></div><h3>{group.title}</h3><p>{group.subtitle}</p><div className="bin-contents">{collected.length ? collected.map(item => <div className="bin-file" key={item.id}><FileText size={16}/><span><strong title={item.file.name}>{item.file.name}</strong><small>{item.category}</small></span><Check size={14}/></div>) : <div className="bin-empty">Awaiting documents</div>}</div></section> })}</div>
-    <p className="intake-disclaimer"><FlaskConical size={15}/> Destinations in this preview come from filename-based dummy rules. Replace the demo classifier with backend results before using real document categories.</p>
+    <div className="intake-console"><div className="intake-console-left"><span className={`intake-live-dot ${running ? 'working' : ''}`}/><span className="intake-message" role="status">{message}</span></div><div className="intake-console-right"><span className="intake-count">{staged.length} staged <b>·</b> {sorted.length} sorted</span>{staged.length > 0 && <button className="intake-clear-button" disabled={running} onClick={() => { setFiles(current => current.filter(item => item.phase === 'sorted')); setMessage('Stage cleared.') }} aria-label="Clear staged documents"><Trash2 size={16}/></button>}<label className="intake-motion-toggle"><input type="checkbox" checked={skipMotion} onChange={event => setSkipMotion(event.target.checked)}/> Skip motion</label><button className="intake-dump-button" disabled={!staged.length || running} onClick={() => void dump()}><ArrowDown size={17}/>{running ? 'Sorting…' : `Dump ${staged.length}`}</button></div></div>
+    <div className="collection-grid">{GROUPS.map(group => { const collected = sorted.filter(item => item.destination === group.id); return <button type="button" key={group.id} className={`collection-bin bin-${group.id} ${landing === group.id ? 'is-landing' : ''} ${selectedBin === group.id ? 'is-selected' : ''}`} ref={element => { if (element) binRefs.current.set(group.id, element); else binRefs.current.delete(group.id) }} aria-expanded={selectedBin === group.id} onClick={() => setSelectedBin(current => current === group.id ? null : group.id)}><span className="bin-heading"><strong>{group.title}</strong><small>{collected.length.toString().padStart(2, '0')}</small></span><span className="bin-cylinder" aria-hidden="true"><span className="bin-back-rim"/><span className="bin-wall"/><span className="bin-paper-stack">{collected.slice(-6).map((item, index) => <span className="stack-paper" key={item.id} style={{ '--paper-index': index } as CSSProperties}><FileText size={13}/></span>)}</span><span className="bin-front-glass"/><span className="bin-front-rim"/><span className="bin-floor"/></span><span className="bin-footer"><span>{collected.length ? `${collected.length} document${collected.length === 1 ? '' : 's'} collected` : 'Awaiting documents'}</span><ChevronDown size={16}/></span></button> })}</div>
+    {selectedBin && <div className="bin-drawer"><div className="bin-drawer-head"><strong>{GROUPS.find(group => group.id === selectedBin)!.title} documents</strong><button aria-label="Close container details" onClick={() => setSelectedBin(null)}><X size={17}/></button></div>{sorted.filter(item => item.destination === selectedBin).length ? sorted.filter(item => item.destination === selectedBin).map(item => <div className="bin-drawer-file" key={item.id}><FileText size={17}/><span><strong>{item.file.name}</strong><small>{item.category}</small></span><Check size={15}/></div>) : <p>Documents will appear here when they arrive.</p>}</div>}
+    <footer className="intake-footnote"><FlaskConical size={14}/> Demo routing uses filenames. Real results will come from the backend.</footer>
   </div>
 }
