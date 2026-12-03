@@ -91,9 +91,9 @@ export default function AdminPanel({ token, user, onSignOut, onNotice }: AdminPa
     <div className="settings-stack">
       <div className="page-heading compact">
         <div>
-          <div className="eyebrow">ACCOUNT &amp; RBAC</div>
+          <div className="eyebrow">ACCOUNT &amp; ACCESS</div>
           <h1>Settings</h1>
-          <p>Authenticated session details, system health{isAdmin ? ', user management, and audit logs' : ''}.</p>
+          <p>Account details, system status{isAdmin ? ', and user management' : ''}.</p>
         </div>
       </div>
 
@@ -101,10 +101,10 @@ export default function AdminPanel({ token, user, onSignOut, onNotice }: AdminPa
         <section className="panel settings-panel">
           <div className="settings-symbol"><ShieldCheck size={25}/></div>
           <h2>{portalLabel}</h2>
-          <p>Access is enforced on the backend via Argon2id + JWT verification and role checks on every endpoint.</p>
+          <p>Your permissions and access scope for this workspace.</p>
           <div className="setting-detail"><span>Display name</span><strong>{user.display_name}</strong></div>
           <div className="setting-detail"><span>Username</span><strong>@{user.username}</strong></div>
-          <div className="setting-detail"><span>RBAC role</span><strong>{user.role}</strong></div>
+          <div className="setting-detail"><span>Role</span><strong>{user.role}</strong></div>
           {user.roll_number && <div className="setting-detail"><span>Verified roll number</span><strong>{user.roll_number}</strong></div>}
           <div className="setting-detail"><span>Upload documents</span><strong>{canUpload ? 'Allowed' : 'Restricted'}</strong></div>
           <div className="setting-detail"><span>Review &amp; audit log</span><strong>{canReview ? 'Allowed' : 'Restricted'}</strong></div>
@@ -117,20 +117,20 @@ export default function AdminPanel({ token, user, onSignOut, onNotice }: AdminPa
 
         <section className="panel settings-panel">
           <div className="settings-symbol"><Activity size={25}/></div>
-          <h2>Backend Health</h2>
-          <p>Live status from <code>GET /api/health</code>.</p>
-          <div className="setting-detail"><span>API status</span><strong>{health?.status ?? 'Checking…'}</strong></div>
+          <h2>System Status</h2>
+          <p>Current service and processing queue status.</p>
+          <div className="setting-detail"><span>Service</span><strong>{health?.status ?? 'Checking…'}</strong></div>
           <div className="setting-detail"><span>Database</span><strong>{health?.database ?? '—'}</strong></div>
-          <div className="setting-detail"><span>Intelligence engine</span><strong>{health ? (health.intelligence_ready ? 'Ready' : 'Degraded') : '—'}</strong></div>
+          <div className="setting-detail"><span>Document processing</span><strong>{health ? (health.intelligence_ready ? 'Ready' : 'Degraded') : '—'}</strong></div>
           <div className="setting-detail"><span>Queued jobs</span><strong>{health ? health.worker_queue.queued_jobs : '—'}</strong></div>
-          <div className="setting-detail"><span>Active worker jobs</span><strong>{health ? health.worker_queue.active_jobs : '—'}</strong></div>
+          <div className="setting-detail"><span>Active jobs</span><strong>{health ? health.worker_queue.active_jobs : '—'}</strong></div>
         </section>
       </div>
 
       {isAdmin && (
         <section className="panel admin-section">
           <div className="section-title">
-            <div><h2><Users size={16} style={{ verticalAlign: -2, marginRight: 6 }}/> User Management</h2><p>Provision Admin, Faculty, Staff, Viewer, or Student accounts (<code>GET/POST/PATCH /api/users</code>).</p></div>
+            <div><h2><Users size={16} style={{ verticalAlign: -2, marginRight: 6 }}/> User Management</h2><p>Create and manage Admin, Faculty, Staff, Viewer, and Student accounts.</p></div>
           </div>
           <form className="user-create-form" onSubmit={e => void handleCreateUser(e)}>
             <input placeholder="Username" value={newUsername} onChange={e => setNewUsername(e.target.value)} required/>

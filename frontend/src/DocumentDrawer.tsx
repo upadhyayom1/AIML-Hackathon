@@ -252,7 +252,7 @@ export default function DocumentDrawer({
     setBusy(true)
     try {
       const res = await api.uploadVersion(token, doc.id, file)
-      onNotice(`Revision v${res.version_number} queued (job ${res.status}).`)
+      onNotice(`Revision v${res.version_number} uploaded for processing.`)
       await loadAll(doc.id)
       onChanged()
     } catch (err) {
@@ -381,7 +381,7 @@ export default function DocumentDrawer({
                   )}
                   <div className="detail-message">
                     <LockKeyhole size={18}/>
-                    <span>Authenticated access enforced for {user.role}. File downloads stream with short-lived object URLs.</span>
+                    <span>Access is restricted based on your account permissions.</span>
                   </div>
                 </div>
               )}

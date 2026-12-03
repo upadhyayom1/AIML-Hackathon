@@ -181,8 +181,7 @@ export default function UploadLab({ token, onNotice, onBrowseArchive, onOpenDocu
 
   return <>
     <div className="page-heading compact">
-      <div><div className="eyebrow">DOCUMENT PROCESSING</div><h1>Upload lab</h1><p>Bring documents in. Follow each file from intake through OCR, classification, and indexing.</p></div>
-      <span className="surface-chip"><span className="chip-dot"/> Worker pipeline connected</span>
+      <div><div className="eyebrow">DOCUMENT PROCESSING</div><h1>Upload lab</h1><p>Bring documents in. Follow each file from intake through scanning, categorization, and indexing.</p></div>
     </div>
     <div className="upload-layout">
       <section className="panel upload-left">
@@ -226,7 +225,7 @@ export default function UploadLab({ token, onNotice, onBrowseArchive, onOpenDocu
         </button>
       </section>
       <section className="panel funnel-panel">
-        <div className="funnel-head"><div><span className="eyebrow">LIVE WORKSPACE</span><h2>Processing flow</h2></div><span className="scene-mode">{processingCount ? 'Worker active' : 'Idle'}</span></div>
+        <div className="funnel-head"><div><span className="eyebrow">LIVE WORKSPACE</span><h2>Processing flow</h2></div><span className="scene-mode">{processingCount ? 'Processing' : 'Ready'}</span></div>
         <div className="flow-stage">
           <div className="flow-dots"><span/><span/><span/><span/><span/></div>
           {(busy || processingCount > 0) && staged.filter(x => x.stage === 'intake' || x.stage === 'processing').slice(0, 3).map((item, index) => <span className="flying-document" style={{ animationDelay: `${index * 110}ms` }} key={item.id}><FileText size={16}/></span>)}
@@ -238,17 +237,17 @@ export default function UploadLab({ token, onNotice, onBrowseArchive, onOpenDocu
           <div className="branch-lines"><span/><span/><span/></div>
           <div className="destination-grid"><div><span className="destination-symbol rose">F</span><strong>Faculty</strong><small>Verified results</small></div><div><span className="destination-symbol olive">D</span><strong>Department</strong><small>Verified results</small></div><div><span className="destination-symbol blue">S</span><strong>Students</strong><small>Verified results</small></div></div>
         </div>
-        <div className="flow-foot"><LockKeyhole size={16}/><span>Files are routed only after the backend worker extracts text, classifies, and commits results.</span></div>
+        <div className="flow-foot"><LockKeyhole size={16}/><span>Files are routed automatically once text extraction and categorization complete.</span></div>
       </section>
       <section className="panel upload-right">
-        <div className="section-title"><div><h2>Batch status</h2><p>Live job queue telemetry.</p></div></div>
+        <div className="section-title"><div><h2>Batch status</h2><p>Current upload progress.</p></div></div>
         <div className="batch-status-list">
           <StatusRow label="Ready to upload" count={readyToSubmitCount} tone="neutral"/>
           <StatusRow label="Processing" count={processingCount} tone="blue"/>
           <StatusRow label="Completed" count={completedCount} tone="green"/>
           <StatusRow label="Action required" count={failedCount} tone="amber"/>
         </div>
-        <div className="inspector-note"><span><ShieldCheck size={19}/></span><strong>Backend pipeline</strong><p>Each accepted file creates a document &amp; worker job. Polling `/api/jobs/:id` updates OCR, classification, and review state automatically.</p></div>
+        <div className="inspector-note"><span><ShieldCheck size={19}/></span><strong>Automatic processing</strong><p>Uploaded files are scanned, categorized, and queued for review if any details need verification.</p></div>
         <button className="text-button inspector-link" onClick={onBrowseArchive}>Browse archive <ChevronRight size={16}/></button>
       </section>
     </div>

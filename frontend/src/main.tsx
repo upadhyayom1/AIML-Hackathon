@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { Activity, Archive, Check, ChevronRight, CircleHelp, CloudUpload, FileImage, FileSearch, FileText, FolderClosed, LayoutDashboard, Link2, LogOut, Menu, MoreHorizontal, Plus, Settings2, ShieldCheck, Sparkles, X } from 'lucide-react'
+import { Activity, Archive, Check, ChevronRight, CircleHelp, CloudUpload, FileImage, FileSearch, FileText, FolderClosed, LayoutDashboard, Link2, LogOut, Menu, MoreHorizontal, Plus, Settings2, ShieldCheck, X } from 'lucide-react'
 import './style.css'
 import { api, ApiError, type AuthUser, type DocumentOut, type HealthResponse } from './api'
 import AdminPanel from './AdminPanel'
@@ -256,7 +256,7 @@ function App() {
 
   function navigate(next: View) {
     if (!allowedViews.includes(next)) {
-      setNotice('Access denied for your current RBAC role.')
+      setNotice('You do not have permission to view this section.')
       return
     }
     setView(next)
@@ -355,23 +355,15 @@ function App() {
             <div>
               <div className="eyebrow">{student ? `STUDENT PORTAL · ${user.roll_number || user.username.toUpperCase()}` : `${TODAY_LABEL} · ${user.role}`}</div>
               <h1>{student ? 'Student overview' : 'Department overview'}</h1>
-              <p>{student ? 'Access your verified academic documents and certificates.' : 'Monitor indexed records, worker processing, and documents awaiting review.'}</p>
+              <p>{student ? 'Access your verified academic documents and certificates.' : 'Monitor records, processing queue, and documents awaiting review.'}</p>
             </div>
             {canUpload && <button className="primary-button" onClick={() => navigate('Upload lab')}><Plus size={18}/> Upload documents</button>}
           </div>
-          <div className="preview-note">
-            <Sparkles size={17}/>
-            <span>
-              Authenticated as <strong>{user.username}</strong> ({user.role}) · {portalLabel}.
-              {health ? ` API: ${health.status} · Intelligence: ${health.intelligence_ready ? 'ready' : 'offline'}` : ''}
-            </span>
-            <button onClick={() => setNotice(`RBAC session verified via /api/auth/me (${user.role}).`)} aria-label="About RBAC"><CircleHelp size={17}/></button>
-          </div>
           <div className="stats-grid">
-            <Metric label="Visible documents" value={String(docsTotal)} change={student ? 'Matched to your roll number' : 'Across your RBAC scope'} icon={<FolderClosed size={20}/>} tone="blue"/>
+            <Metric label="Visible documents" value={String(docsTotal)} change={student ? 'Matched to your roll number' : 'Available in your workspace'} icon={<FolderClosed size={20}/>} tone="blue"/>
             <Metric label="Classified" value={String(allDocRows.filter(r => r.status === 'Classified').length)} change="Indexed in archive" icon={<Check size={20}/>} tone="olive"/>
             <Metric label="Needs review" value={canReview ? String(reviewCount) : '—'} change={canReview ? 'Awaiting verification' : 'Staff & Admin only'} icon={<FileSearch size={20}/>} tone="amber"/>
-            <Metric label="Worker queue" value={health ? String(health.worker_queue.queued_jobs + health.worker_queue.active_jobs) : '—'} change={health ? `${health.worker_queue.active_jobs} active` : 'Checking API'} icon={<Archive size={20}/>} tone="rose"/>
+            <Metric label="Processing queue" value={health ? String(health.worker_queue.queued_jobs + health.worker_queue.active_jobs) : '—'} change={health ? `${health.worker_queue.active_jobs} active` : 'Checking status'} icon={<Archive size={20}/>} tone="rose"/>
           </div>
           <div className="overview-grid">
             <section className="panel category-panel">
@@ -386,10 +378,10 @@ function App() {
                   </button>
                 ))}
               </div>
-              <div className="category-footer"><ShieldCheck size={17}/><span>Records are scoped by PostgreSQL RBAC policies.</span></div>
+              <div className="category-footer"><ShieldCheck size={17}/><span>Records are scoped to your role permissions.</span></div>
             </section>
             <section className="panel activity-panel">
-              <div className="section-title"><div><h2>Recent documents</h2><p>Latest visible items for your role.</p></div><button className="small-icon" aria-label="More activity" onClick={() => navigate('Documents')}><MoreHorizontal size={21}/></button></div>
+              <div className="section-title"><div><h2>Recent documents</h2><p>Recently added and updated records.</p></div><button className="small-icon" aria-label="More activity" onClick={() => navigate('Documents')}><MoreHorizontal size={21}/></button></div>
               <div className="activity-list">
                 {allDocRows.length ? allDocRows.slice(0, 4).map((item, i) => (
                   <div className="activity-item clickable" key={item.id} onClick={() => setSelectedDocId(item.id)}>
@@ -397,7 +389,7 @@ function App() {
                     <span><strong>{item.category}</strong><small>{item.name}</small></span>
                     <time>{item.date}</time>
                   </div>
-                )) : <div className="empty-manifest">No visible documents in your RBAC scope yet.</div>}
+                )) : <div className="empty-manifest">No documents available yet.</div>}
               </div>
               <button className="activity-all" onClick={() => navigate('Documents')}>View all documents <ChevronRight size={16}/></button>
             </section>

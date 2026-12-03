@@ -125,7 +125,7 @@ export default function AuditView({ token, onOpenDocumentId, onNotice }: AuditVi
         <div>
           <div className="eyebrow">SECURITY &amp; COMPLIANCE</div>
           <h1>Audit log</h1>
-          <p>Immutable record of uploads, OCR runs, reviews, edits, deletions, and account changes.</p>
+          <p>History of uploads, reviews, edits, deletions, and account changes.</p>
         </div>
         <div className="toolbar-right">
           <button type="button" className="secondary-button" onClick={() => setReloadTick(t => t + 1)}>
@@ -170,7 +170,7 @@ export default function AuditView({ token, onOpenDocumentId, onNotice }: AuditVi
 
         <div className="table-heading">
           <strong>{loading ? 'Loading audit logs…' : `${total} event${total === 1 ? '' : 's'}`}</strong>
-          <span>GET /api/audit · {total > 0 ? `Showing ${startIdx}–${endIdx}` : '0 shown'}</span>
+          <span>{total > 0 ? `Showing ${startIdx}–${endIdx}` : '0 shown'}</span>
         </div>
 
         <div className="table-scroll">

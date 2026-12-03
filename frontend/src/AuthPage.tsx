@@ -71,7 +71,7 @@ export default function AuthPage({ onAuthenticated }: AuthPageProps) {
       if (err instanceof ApiError) {
         setError(err.message)
       } else {
-        setError('Unable to reach the authentication server. Confirm the backend API is running.')
+        setError('Unable to reach the server. Please try again.')
       }
     } finally {
       setSubmitting(false)
@@ -90,7 +90,7 @@ export default function AuthPage({ onAuthenticated }: AuthPageProps) {
             </div>
           </div>
           <h1>Role-based access to your department archive.</h1>
-          <p>Sign in with your Admin, Faculty, Staff, Viewer, or Student credentials, or register a new Student account. CampusVault verifies your RBAC role and opens the right portal automatically.</p>
+          <p>Sign in with your account credentials, or register a new Student account to access your records.</p>
           <div className="auth-portals">
             <div className="auth-portal-info">
               <span className="auth-portal-icon student"><GraduationCap size={18} /></span>
@@ -205,7 +205,7 @@ export default function AuthPage({ onAuthenticated }: AuthPageProps) {
 
           <p className="auth-footer-note">
             <ShieldCheck size={15} />
-            <span>Portal routing and document visibility are enforced by backend RBAC on every request.</span>
+            <span>Document access is automatically scoped to your account role.</span>
           </p>
         </section>
       </div>

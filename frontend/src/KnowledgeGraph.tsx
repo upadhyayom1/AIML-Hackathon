@@ -657,7 +657,7 @@ export default function KnowledgeGraph({ token, onOpenDocumentId, onNotice }: Kn
 
         <div className="kg-viewport" onScroll={() => setScrollTick(t => t + 1)}>
           {loading ? (
-            <div className="kg-empty-state"><strong>Loading knowledge graph…</strong><p>Querying /api/graph for extracted entities and relationships.</p></div>
+            <div className="kg-empty-state"><strong>Loading knowledge graph…</strong><p>Fetching connected entities and relationships.</p></div>
           ) : error ? (
             <div className="kg-empty-state"><strong>Could not load graph</strong><p>{error}</p></div>
           ) : !nodes.length ? (

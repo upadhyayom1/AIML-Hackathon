@@ -354,12 +354,12 @@ export default function DocumentsView({
   const hasQuery = Boolean(query.trim())
 
   const modeLabel = needsUnprocessedList
-    ? 'Status queue (/api/documents)'
+    ? 'Processing queue'
     : searchMeta?.semantic_used
-      ? 'Hybrid RRF (Lexical + Semantic)'
+      ? 'Semantic search'
       : hasQuery
-        ? 'Lexical + Metadata (/api/search)'
-        : 'Filtered archive (/api/search)'
+        ? 'Search results'
+        : ''
 
   return (
     <>
@@ -367,7 +367,7 @@ export default function DocumentsView({
         <div>
           <div className="eyebrow">DOCUMENT ARCHIVE</div>
           <h1>Documents</h1>
-          <p>Full-text OCR, metadata, date range, and hybrid semantic search scoped to your RBAC permissions.</p>
+          <p>Search documents by content, metadata, dates, or roll number.</p>
         </div>
         {canUpload && onOpenUpload && (
           <button className="primary-button" onClick={onOpenUpload}><Plus size={18}/> Upload documents</button>
@@ -381,7 +381,7 @@ export default function DocumentsView({
             <input
               ref={searchInputRef}
               aria-label="Search documents"
-              placeholder="Search OCR text, title, roll no, ref #, or date (14/08/2025, Aug 2025)..."
+              placeholder="Search text, title, roll no, ref #, or date (14/08/2025, Aug 2025)..."
               value={query}
               onChange={e => { setQuery(e.target.value); setOffset(0) }}
               onKeyDown={e => {
@@ -399,10 +399,10 @@ export default function DocumentsView({
           </div>
 
           <div className="toolbar-right">
-            <label className="checkbox-inline semantic-pill" title="Combine PostgreSQL full-text search with MiniLM vector similarity (RRF)">
+            <label className="checkbox-inline semantic-pill" title="Search by meaning and related concepts">
               <input type="checkbox" checked={semantic} onChange={e => { setSemantic(e.target.checked); setOffset(0) }}/>
               <Sparkles size={14}/>
-              <span>Semantic AI</span>
+              <span>Semantic search</span>
             </label>
 
             <label className="select-wrap">
@@ -449,7 +449,7 @@ export default function DocumentsView({
             <label>Status
               <select value={status} onChange={e => { setStatus(e.target.value); setOffset(0) }}>
                 <option value="">All active</option>
-                <option value="READY">Classified (READY)</option>
+                <option value="READY">Classified</option>
                 <option value="NEEDS_REVIEW">Needs review</option>
                 <option value="PROCESSING">Processing</option>
                 <option value="FAILED">Failed</option>
@@ -511,7 +511,7 @@ export default function DocumentsView({
 
         <div className="table-heading">
           <strong>{loading ? 'Searching…' : `${total} document${total === 1 ? '' : 's'}`}</strong>
-          <span>{modeLabel} · {total > 0 ? `Showing ${startIdx}–${endIdx}` : '0 shown'}</span>
+          <span>{modeLabel ? `${modeLabel} · ` : ''}{total > 0 ? `Showing ${startIdx}–${endIdx}` : '0 shown'}</span>
         </div>
 
         <div className="table-scroll">
@@ -536,7 +536,7 @@ export default function DocumentsView({
                         {item.archived ? ' (Archived)' : ''}
                         {item.matchedPage ? <span className="page-hit-badge">Page {item.matchedPage}</span> : null}
                       </strong>
-                      <small>{item.type} · {item.owner}{hasQuery && item.score !== null ? ` · Score ${item.score.toFixed(3)}` : ''}</small>
+                      <small>{item.type} · {item.owner}</small>
                       {item.snippet && (
                         <div className="search-snippet">{renderHighlightedSnippet(item.snippet)}</div>
                       )}
@@ -556,7 +556,7 @@ export default function DocumentsView({
           <div className="empty-results">
             <FileSearch size={28}/>
             <strong>No matching documents</strong>
-            <p>Try another keyword, enable Semantic AI, or clear active filters.</p>
+            <p>Try another keyword, enable semantic search, or clear active filters.</p>
           </div>
         )}
 
