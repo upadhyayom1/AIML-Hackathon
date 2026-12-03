@@ -67,6 +67,7 @@ type DocumentDrawerProps = {
   onClose: () => void
   onSelectDocId: (docId: string) => void
   onChanged: () => void
+  onDeleted?: (docId: string) => void
   onNotice: (message: string) => void
 }
 
@@ -111,6 +112,7 @@ export default function DocumentDrawer({
   onClose,
   onSelectDocId,
   onChanged,
+  onDeleted,
   onNotice,
 }: DocumentDrawerProps) {
   const isAdmin = user.role === 'ADMIN'
@@ -168,6 +170,7 @@ export default function DocumentDrawer({
   // Delete confirmation (Admin)
   const [deleteConfirm, setDeleteConfirm] = useState(false)
   const [deleteReason, setDeleteReason] = useState('')
+  const [confirmDeleteDoc, setConfirmDeleteDoc] = useState(false)
 
   function syncForms(d: DocumentOut) {
     setMetaTitle(d.title)
@@ -444,6 +447,7 @@ export default function DocumentDrawer({
       if (previewVersionId === versionId) setPreviewVersionId(undefined)
       onNotice('Historical revision deleted.')
       await loadAll(doc.id, true)
+      onChanged()
     } catch (err) {
       onNotice(err instanceof ApiError ? err.message : 'Could not delete revision.')
     } finally {
@@ -482,8 +486,14 @@ export default function DocumentDrawer({
     setBusy(true)
     try {
       await api.deleteDocument(token, doc.id, deleteReason.trim())
-      onNotice('Document permanently deleted; audit record preserved.')
-      onChanged()
+      onNotice('Document permanently deleted from database and storage; audit record preserved.')
+      setDeleteConfirm(false)
+      setDeleteReason('')
+      if (onDeleted) {
+        onDeleted(doc.id)
+      } else {
+        onChanged()
+      }
       onClose()
     } catch (err) {
       onNotice(err instanceof ApiError ? err.message : 'Deletion failed.')

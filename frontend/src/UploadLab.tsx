@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
 import { ChevronRight, CloudUpload, FileImage, FileText, LockKeyhole, RotateCcw, ShieldCheck, Sparkles, X } from 'lucide-react'
-import { ChevronRight, CloudUpload, FileImage, FileText, RotateCcw, Sparkles, X } from 'lucide-react'
 import { api, ApiError } from './api'
 
 type Stage = 'staged' | 'intake' | 'uploading' | 'processing' | 'completed' | 'failed'

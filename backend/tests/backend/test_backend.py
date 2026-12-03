@@ -1396,7 +1396,7 @@ def test_student_identity_verification_page_image_and_highlighted_dates(env_setu
     doc_id = up.json()["items"][0]["document_id"]
     assert worker_mod.process_once(factory) is True
 
-    # Replace stored fake PNG bytes with a real valid 10x10 PNG so page/image endpoint can decode it
+    # Replace stored fake PNG bytes with a real valid 40x40 PNG so page/image endpoint can decode it
     from PIL import Image
     import io as _io
     buf = _io.BytesIO()
@@ -1458,3 +1458,118 @@ def test_student_identity_verification_page_image_and_highlighted_dates(env_setu
     assert del_audit["items"][0]["details"]["reason"] == "Demo cleanup check"
     assert del_audit["items"][0]["details"]["title"] == "Internship Certificate - Aster Forge Labs"
     assert del_audit["items"][0]["details"]["filename"] == "intern_png.png"
+
+
+def test_admin_only_delete_document_and_version(env_setup, monkeypatch):
+    client: TestClient = env_setup["client"]
+    factory = env_setup["factory"]
+    storage_dir: Path = env_setup["storage_dir"]
+
+    admin_tok = _login(client, "admin", "AdminDemo!2025")["access_token"]
+    staff_tok = _login(client, "staff", "StaffDemo!2025")["access_token"]
+    faculty_tok = _login(client, "faculty", "FacultyDemo!2025")["access_token"]
+    viewer_tok = _login(client, "viewer", "ViewerDemo!2025")["access_token"]
+    stu1_tok = _login(client, "student1", "StudentDemo!2025")["access_token"]
+
+    def doc_stub(path: str, progress, candidates):
+        return {
+            "category": "OFFICIAL_NOTICE",
+            "group": "DEPARTMENT",
+            "classification_score": 0.92,
+            "category_scores": {"OFFICIAL_NOTICE": 0.92},
+            "sensitivity": "INTERNAL",
+            "sensitivity_flags": [],
+            "status": "READY",
+            "review_reasons": [],
+            "title": "Delete Verification Notice",
+            "metadata": {"document_date": "2026-04-01", "reference_number": "NOT-DEL-01"},
+            "pages": [{"page_number": 1, "text": "Notice body for deletion check", "ocr_confidence": 0.96, "method": "DIGITAL"}],
+            "embeddings": [{"chunk_index": 0, "page_number": 1, "text": "Notice body for deletion check", "embedding": _unit_vec(12)}],
+            "entities": [],
+            "relationships": [],
+        }
+
+    monkeypatch.setattr(intelligence, "process_document", doc_stub, raising=False)
+    up_v1 = client.post(
+        "/api/documents/upload",
+        headers=_auth_header(staff_tok),
+        files=[("files", ("notice_v1.pdf", _make_pdf_bytes("DEL_V1"), "application/pdf"))],
+    )
+    assert up_v1.status_code == 202
+    doc_id = up_v1.json()["items"][0]["document_id"]
+    v1_id = up_v1.json()["items"][0]["version_id"]
+    assert worker_mod.process_once(factory) is True
+
+    up_v2 = client.post(
+        f"/api/documents/{doc_id}/versions",
+        headers=_auth_header(staff_tok),
+        files={"file": ("notice_v2.pdf", _make_pdf_bytes("DEL_V2"), "application/pdf")},
+    )
+    assert up_v2.status_code == 202
+    v2_id = up_v2.json()["version_id"]
+    assert worker_mod.process_once(factory) is True
+
+    with factory() as s:
+        v1_row = s.get(db_mod.DocumentVersion, uuid.UUID(v1_id))
+        v2_row = s.get(db_mod.DocumentVersion, uuid.UUID(v2_id))
+        assert v1_row is not None and v2_row is not None
+        v1_file = storage_dir / v1_row.storage_path
+        v2_file = storage_dir / v2_row.storage_path
+        assert v1_file.exists() and v2_file.exists()
+
+    # Non-admins cannot delete a file version
+    for tok in (staff_tok, faculty_tok, viewer_tok, stu1_tok):
+        assert client.delete(f"/api/documents/{doc_id}/versions/{v1_id}", headers=_auth_header(tok)).status_code == 403
+
+    # Admin cannot delete the currently active version
+    assert client.delete(f"/api/documents/{doc_id}/versions/{v2_id}", headers=_auth_header(admin_tok)).status_code == 409
+
+    # Admin can delete historical version v1 (removes DB row + file, leaves VERSION_DELETED audit)
+    del_v1 = client.delete(f"/api/documents/{doc_id}/versions/{v1_id}", headers=_auth_header(admin_tok))
+    assert del_v1.status_code == 200
+    assert not v1_file.exists()
+    with factory() as s:
+        assert s.get(db_mod.DocumentVersion, uuid.UUID(v1_id)) is None
+        ver_audit = s.scalar(
+            sa.select(db_mod.AuditLog).where(
+                db_mod.AuditLog.document_id == uuid.UUID(doc_id),
+                db_mod.AuditLog.action == "VERSION_DELETED",
+            )
+        )
+        assert ver_audit is not None
+
+    # Non-admins cannot delete the document record
+    for tok in (staff_tok, faculty_tok, viewer_tok, stu1_tok):
+        resp = client.request(
+            "DELETE",
+            f"/api/documents/{doc_id}",
+            headers=_auth_header(tok),
+            json={"confirm": True, "reason": "Unauthorized delete attempt"},
+        )
+        assert resp.status_code == 403
+
+    # Admin permanently deletes document from DB and disk, leaving DOCUMENT_DELETED audit record
+    del_doc = client.request(
+        "DELETE",
+        f"/api/documents/{doc_id}",
+        headers=_auth_header(admin_tok),
+        json={"confirm": True, "reason": "Verified admin deletion"},
+    )
+    assert del_doc.status_code == 200
+    assert not v2_file.exists()
+
+    with factory() as s:
+        doc_uuid = uuid.UUID(doc_id)
+        assert s.get(db_mod.Document, doc_uuid) is None
+        assert s.scalar(sa.select(db_mod.DocumentVersion).where(db_mod.DocumentVersion.document_id == doc_uuid)) is None
+        assert s.scalar(sa.select(db_mod.DocumentPage).where(db_mod.DocumentPage.version_id == uuid.UUID(v2_id))) is None
+        assert s.scalar(sa.select(db_mod.DocumentEmbedding).where(db_mod.DocumentEmbedding.version_id == uuid.UUID(v2_id))) is None
+
+        doc_audit = s.scalar(
+            sa.select(db_mod.AuditLog).where(
+                db_mod.AuditLog.document_id == doc_uuid,
+                db_mod.AuditLog.action == "DOCUMENT_DELETED",
+            )
+        )
+        assert doc_audit is not None
+        assert doc_audit.details["reason"] == "Verified admin deletion"

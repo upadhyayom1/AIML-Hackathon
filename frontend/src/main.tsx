@@ -486,6 +486,11 @@ function App() {
             selectedAssistantIds={assistantDocIds}
             onToggleAssistantDoc={handleToggleAssistantDoc}
             onOpenAssistant={() => { setAssistantOpen(true); setAssistantMinimized(false) }}
+            onDocumentDeleted={deletedId => {
+              setAssistantDocIds(prev => prev.filter(id => id !== deletedId))
+              setSelectedDocId(prev => (prev === deletedId ? null : prev))
+              setDataTick(t => t + 1)
+            }}
           />
         )}
 
@@ -569,6 +574,11 @@ function App() {
         onClose={() => setSelectedDocId(null)}
         onSelectDocId={id => openDocumentDefault(id)}
         onChanged={() => setDataTick(t => t + 1)}
+        onDeleted={deletedId => {
+          setAssistantDocIds(prev => prev.filter(id => id !== deletedId))
+          setSelectedDocId(prev => (prev === deletedId ? null : prev))
+          setDataTick(t => t + 1)
+        }}
         onNotice={setNotice}
       />
     )}
