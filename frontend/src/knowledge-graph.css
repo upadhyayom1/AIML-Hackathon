@@ -1007,3 +1007,224 @@
 .kg-leg-line.dashed {
   border-top-style: dashed;
 }
+
+
+/* --- Smart Knowledge Graph Search & Navigation --- */
+.kg-floating-top {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.kg-search-shell {
+  position: relative;
+  width: min(620px, 100%);
+  pointer-events: auto;
+}
+
+.kg-search-input-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(10px);
+  border: 1px solid #cfe0d4;
+  border-radius: 12px;
+  padding: 7px 12px;
+  box-shadow: 0 8px 24px rgba(24, 54, 38, 0.12);
+  transition: border-color .18s, box-shadow .18s;
+}
+
+.kg-search-input-wrap:focus-within {
+  border-color: #447e60;
+  box-shadow: 0 0 0 3px #dceede, 0 10px 26px rgba(24, 54, 38, 0.15);
+}
+
+.kg-search-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  font-size: 13px;
+  color: #243b2c;
+}
+
+.kg-search-input::placeholder {
+  color: #7d9283;
+}
+
+.kg-search-clear,
+.kg-search-back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid #d5e4d9;
+  background: #f4f9f5;
+  color: #2e5640;
+  border-radius: 7px;
+  padding: 3px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.kg-search-clear:hover,
+.kg-search-back-btn:hover {
+  background: #e5f1e8;
+}
+
+.kg-search-dropdown {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  max-height: 380px;
+  overflow-y: auto;
+  background: #fff;
+  border: 1px solid #cfe0d4;
+  border-radius: 12px;
+  box-shadow: 0 18px 40px rgba(24, 54, 38, 0.18);
+  padding: 6px;
+  z-index: 45;
+}
+
+.kg-search-section-label {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #6b8473;
+  padding: 6px 10px 4px;
+}
+
+.kg-search-option {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+  border: none;
+  background: transparent;
+  border-radius: 8px;
+  padding: 8px 10px;
+  cursor: pointer;
+  color: #243b2c;
+}
+
+.kg-search-option:hover,
+.kg-search-option.is-active {
+  background: #edf6ef;
+}
+
+.kg-search-option-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.kg-search-option-copy strong {
+  display: block;
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.kg-search-option-copy small {
+  display: block;
+  font-size: 11px;
+  color: #6e8575;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.kg-search-badge {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #e9f2ec;
+  color: #27583e;
+  white-space: nowrap;
+}
+
+.kg-search-badge.exact {
+  background: #d7efe0;
+  color: #165133;
+}
+
+.kg-search-badge.relationship,
+.kg-search-badge.semantic {
+  background: #e5eef6;
+  color: #265178;
+}
+
+/* Persistent Search Selection & Path Highlighting */
+.kg-node.is-search-selected {
+  border: 2.5px solid #1f6f4a;
+  box-shadow: 0 0 0 6px rgba(49, 148, 98, 0.24), 0 14px 30px rgba(24, 54, 38, 0.24);
+  width: auto;
+  min-width: 165px;
+  max-width: 240px;
+}
+
+.kg-node.is-search-selected strong {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: unset;
+}
+
+.kg-node.is-path-node {
+  border: 2px solid #2b6cb0;
+  box-shadow: 0 0 0 4px rgba(43, 108, 176, 0.2), 0 10px 22px rgba(24, 54, 38, 0.18);
+}
+
+.kg-edge.is-path-edge {
+  stroke: #2b6cb0;
+  stroke-width: 3px;
+  opacity: 1;
+}
+
+.kg-edge.is-dimmed {
+  opacity: 0.16;
+}
+
+.kg-breadcrumbs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 10px;
+  padding: 6px 8px;
+  background: #f4f9f5;
+  border-radius: 8px;
+  font-size: 11px;
+}
+
+.kg-breadcrumb-btn {
+  border: none;
+  background: transparent;
+  color: #1f5c4b;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 2px 4px;
+  border-radius: 4px;
+}
+
+.kg-breadcrumb-btn:hover {
+  background: #e1efe5;
+}
+
+.kg-related-group {
+  margin-bottom: 8px;
+}
+
+.kg-related-group-head {
+  font-size: 11px;
+  font-weight: 700;
+  color: #5b7563;
+  margin: 6px 0 4px;
+  display: flex;
+  justify-content: space-between;
+}

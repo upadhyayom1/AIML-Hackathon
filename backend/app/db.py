@@ -86,8 +86,37 @@ AUDIT_ACTIONS = (
     "DOCUMENT_DELETED",
     "USER_CREATED",
     "ROLE_CHANGED",
+    "STUDENT_SUBMISSION_CREATED",
+    "CORRECTION_UPLOADED",
+    "OWNERSHIP_ASSIGNED",
+    "RECIPIENT_CHANGED",
+    "SUBMISSION_APPROVED",
+    "SUBMISSION_REJECTED",
+    "CORRECTION_REQUESTED",
+    "DOCUMENT_PUBLISHED",
+    "DOCUMENT_WITHDRAWN",
+    "DOCUMENT_DOWNLOADED",
+    "ROUTING_UPDATED",
+    "REVIEWER_ASSIGNED",
 )
-STUDENT_ALLOWED_CATEGORIES = ("INTERNSHIP", "SCHOLARSHIP", "BT_PROJECT", "MBA_RECORD")
+STUDENT_ALLOWED_CATEGORIES = ("INTERNSHIP", "SCHOLARSHIP", "BT_PROJECT", "MBA_RECORD", "OFFICIAL_NOTICE")
+SUBMISSION_TYPES = ("ADMIN_TO_STUDENT", "STUDENT_TO_DEPARTMENT", "STUDENT_SELF", "DEPARTMENT_RECORD")
+INTENDED_RECIPIENT_TYPES = ("STUDENT", "DEPARTMENT", "SELF", "UNKNOWN")
+ROUTING_STATUSES = (
+    "PROCESSING",
+    "NEEDS_OWNER_VERIFICATION",
+    "UNASSIGNED",
+    "PENDING_ADMIN_APPROVAL",
+    "STUDENT_VISIBLE",
+    "INCOMING_SUBMISSION",
+    "UNDER_REVIEW",
+    "NEEDS_CORRECTION",
+    "APPROVED",
+    "REJECTED",
+    "WITHDRAWN",
+    "DEPARTMENT_LIBRARY",
+)
+REVIEW_STATUSES = ("PENDING", "SUBMITTED", "PROCESSING", "UNDER_REVIEW", "NEEDS_CORRECTION", "APPROVED", "REJECTED")
 
 # Confirmed 14-category taxonomy derived from the official dataset templates.
 # Demo grant sanctions (non-recurring capital grant with Principal Investigator) belong in
@@ -261,6 +290,21 @@ class Document(Base):
     reference_number: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
     metadata_json: Mapped[dict[str, Any]] = mapped_column("metadata", JSONB, nullable=False, default=dict)
     student_visible: Mapped[bool] = mapped_column(sa.Boolean, nullable=False, default=False)
+    uploaded_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), sa.ForeignKey("users.id"), nullable=True)
+    uploader_role: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
+    owner_student_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), sa.ForeignKey("users.id"), nullable=True)
+    recipient_student_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), sa.ForeignKey("users.id"), nullable=True)
+    intended_recipient_type: Mapped[str] = mapped_column(sa.Text, nullable=False, default="DEPARTMENT")
+    submission_type: Mapped[str] = mapped_column(sa.Text, nullable=False, default="DEPARTMENT_RECORD")
+    routing_status: Mapped[str] = mapped_column(sa.Text, nullable=False, default="DEPARTMENT_LIBRARY")
+    review_status: Mapped[str] = mapped_column(sa.Text, nullable=False, default="PENDING")
+    review_remarks: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
+    internal_remarks: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
+    assigned_reviewer_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), sa.ForeignKey("users.id"), nullable=True)
+    approved_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), sa.ForeignKey("users.id"), nullable=True)
+    approved_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True), nullable=True)
+    published_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True), nullable=True)
+    detected_student_rolls: Mapped[list[Any]] = mapped_column(JSONB, nullable=False, default=list)
     archived_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True), nullable=False, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True), nullable=False, default=utcnow)
@@ -447,6 +491,27 @@ class AuditLog(Base):
     owner_id_snapshot: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     group_snapshot: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
     details: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    created_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True), nullable=False, default=utcnow)
+
+
+class Notification(Base):
+    __tablename__ = "notifications"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        sa.ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    document_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        sa.ForeignKey("documents.id", ondelete="CASCADE"),
+        nullable=True,
+    )
+    type: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    title: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    message: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    is_read: Mapped[bool] = mapped_column(sa.Boolean, nullable=False, default=False)
     created_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True), nullable=False, default=utcnow)
 
 

@@ -191,7 +191,7 @@ def visible_documents(user: User, include_archived: bool = False) -> sa.ColumnEl
             return sa.false()
         return sa.and_(
             Document.archived_at.is_(None),
-            Document.group_name == "STUDENT",
+            Document.group_name.in_(("STUDENT", "DEPARTMENT")),
             Document.category.in_(STUDENT_ALLOWED_CATEGORIES),
             Document.category != "UFM",
             Document.student_roll == norm_roll,

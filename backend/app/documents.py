@@ -51,6 +51,8 @@ from app.db import (
     utcnow,
 )
 from app.graph import prune_orphan_graph_rows, reconcile_document_graph
+from app.notifications import create_notification
+from app.routing import apply_initial_upload_routing, resolve_student_by_roll
 
 documents_router = APIRouter(tags=["documents"])
 
@@ -369,6 +371,9 @@ def upload_documents(
     request: Request,
     files: list[UploadFile] = File(...),
     allow_duplicate: bool = Form(default=False),
+    intended_recipient_type: str | None = Form(default=None),
+    recipient_student_id: str | None = Form(default=None),
+    student_roll: str | None = Form(default=None),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> JSONResponse:
@@ -419,6 +424,11 @@ def upload_documents(
             initial_group = "FACULTY" if current_user.role == "FACULTY" else "UNKNOWN"
             title = Path(safe_name).stem or safe_name
 
+            parsed_recipient_id = (
+                parse_uuid(recipient_student_id, "recipient_student_id")
+                if recipient_student_id and recipient_student_id.strip()
+                else None
+            )
             doc = Document(
                 id=doc_id,
                 owner_id=current_user.id,
@@ -428,6 +438,14 @@ def upload_documents(
                 sensitivity="UNKNOWN",
                 status="PROCESSING",
                 student_visible=False,
+            )
+            apply_initial_upload_routing(
+                db,
+                doc,
+                current_user,
+                intended_recipient_type=intended_recipient_type,
+                recipient_student_id=parsed_recipient_id,
+                student_roll=student_roll,
             )
             ver = DocumentVersion(
                 id=version_id,
@@ -765,6 +783,21 @@ def get_document_file(
     if not file_path.is_file():
         raise AppError(404, "FILE_NOT_FOUND", "Stored document file not found")
 
+    if current_user.role == "STUDENT" and download:
+        record_audit(
+            db,
+            action="DOCUMENT_DOWNLOADED",
+            actor_id=current_user.id,
+            actor_label=current_user.username,
+            document_id=doc.id,
+            version_id=ver.id,
+            sensitivity_snapshot=doc.sensitivity,
+            owner_id_snapshot=doc.owner_id,
+            group_snapshot=doc.group_name,
+            details={"filename": ver.original_filename, "student_roll": current_user.roll_number},
+        )
+        db.commit()
+
     file_size = file_path.stat().st_size
     disposition_type = "attachment" if download else "inline"
     safe_disp_name = _sanitize_filename(ver.original_filename).replace('"', "_")
@@ -951,11 +984,11 @@ def _check_optimistic_concurrency(doc: Document, expected_updated_at: datetime) 
 
 
 def _validate_student_visible_preconditions(doc: Document) -> None:
-    if doc.group_name != "STUDENT" or doc.category not in STUDENT_ALLOWED_CATEGORIES:
+    if doc.group_name not in ("STUDENT", "DEPARTMENT") or doc.category not in STUDENT_ALLOWED_CATEGORIES:
         raise AppError(
             400,
             "STUDENT_VISIBILITY_INVALID",
-            "Student visibility is only permitted for allowed STUDENT category documents",
+            "Student visibility is only permitted for allowed student-eligible category documents",
         )
     if doc.sensitivity in ("CONFIDENTIAL", "UNKNOWN") or doc.category == "UFM":
         raise AppError(
@@ -1186,6 +1219,35 @@ def review_document(
         if payload.student_visible != doc.student_visible:
             changes["student_visible"] = {"old": doc.student_visible, "new": payload.student_visible}
             doc.student_visible = payload.student_visible
+            if payload.student_visible:
+                now = utcnow()
+                doc.approved_by = current_user.id
+                doc.approved_at = now
+                doc.published_at = now
+                doc.routing_status = "STUDENT_VISIBLE"
+                doc.review_status = "APPROVED"
+                target_student = (
+                    db.get(User, doc.recipient_student_id)
+                    if doc.recipient_student_id
+                    else (
+                        db.get(User, doc.owner_student_id)
+                        if doc.owner_student_id
+                        else resolve_student_by_roll(db, doc.student_roll)
+                    )
+                )
+                if target_student is not None and target_student.role == "STUDENT":
+                    doc.recipient_student_id = target_student.id
+                    doc.owner_student_id = target_student.id
+                    create_notification(
+                        db,
+                        user_id=target_student.id,
+                        document_id=doc.id,
+                        type="DOCUMENT_PUBLISHED",
+                        title="New document available in My Documents",
+                        message=f"'{doc.title}' ({doc.category}) has been approved and shared with you.",
+                    )
+            else:
+                doc.routing_status = "WITHDRAWN"
 
     doc.updated_at = utcnow()
     reconcile_document_graph(

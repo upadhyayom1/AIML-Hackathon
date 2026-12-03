@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import difflib
+import re
 import uuid
 from typing import Any
 
@@ -14,7 +16,9 @@ from app.db import (
     ENTITY_TYPES,
     RELATION_TYPES,
     Document,
+    DocumentEmbedding,
     DocumentEntity,
+    DocumentVersion,
     Entity,
     Relationship,
     RelationshipEvidence,
@@ -33,6 +37,8 @@ class GraphNodeOut(BaseModel):
     id: str
     type: str
     label: str
+    identifier: str | None = None
+    document_ids: list[str] = []
 
 
 class GraphEvidenceOut(BaseModel):
@@ -71,6 +77,37 @@ class RelatedDocumentOut(BaseModel):
     group: str
     document_date: str | None
     shared_entities: list[RelatedEntityInfo]
+
+
+class GraphSearchResultOut(BaseModel):
+    node_id: str
+    type: str
+    label: str
+    identifier: str | None = None
+    category: str | None = None
+    distinction: str | None = None
+    match_type: str
+    score: float
+    document_ids: list[str] = []
+    document_title: str | None = None
+    filename: str | None = None
+
+
+class GraphSearchPathOut(BaseModel):
+    id: str
+    label: str
+    node_ids: list[str]
+    edge_ids: list[str]
+    relation_types: list[str]
+    target_node_id: str
+    confirmed: bool
+
+
+class GraphSearchResponse(BaseModel):
+    query: str
+    results: list[GraphSearchResultOut]
+    paths: list[GraphSearchPathOut]
+    semantic_used: bool = False
 
 
 def find_candidates(
@@ -557,6 +594,7 @@ def get_knowledge_graph(
     mention_rows = db.execute(
         sa.select(
             DocumentEntity.entity_id,
+            DocumentEntity.version_id,
             Entity.type,
             Entity.identifier,
             DocumentEntity.mention_name,
@@ -571,14 +609,25 @@ def get_knowledge_graph(
     ).all()
 
     node_map: dict[uuid.UUID, GraphNodeOut] = {}
+    node_doc_ids: dict[uuid.UUID, list[str]] = {}
     for row in mention_rows:
+        doc_id_for_ver = version_to_doc.get(row.version_id)
+        if doc_id_for_ver is not None:
+            docs_list = node_doc_ids.setdefault(row.entity_id, [])
+            doc_id_str = str(doc_id_for_ver)
+            if doc_id_str not in docs_list:
+                docs_list.append(doc_id_str)
         if row.entity_id not in node_map:
             label = (row.mention_name or row.identifier or "").strip() or row.type
             node_map[row.entity_id] = GraphNodeOut(
                 id=str(row.entity_id),
                 type=row.type,
                 label=label,
+                identifier=row.identifier,
+                document_ids=[],
             )
+    for eid, gnode in node_map.items():
+        gnode.document_ids = node_doc_ids.get(eid, [])
 
     authorized_node_ids = list(node_map.keys())
     if not authorized_node_ids:
@@ -728,3 +777,386 @@ def get_related_documents(
         )
         for d in sorted_docs
     ]
+
+
+# --- Smart Knowledge Graph Search & Relationship Traversal ---
+
+
+_REL_INTENT_PATTERNS: list[tuple[re.Pattern[str], list[str] | None, list[str] | None]] = [
+    (
+        re.compile(r"(?:projects?|work)\s+(?:funded|supported|sponsored)\s+by\s+(.+)", re.IGNORECASE),
+        ["FUNDS", "AWARDED_BY"],
+        ["PROJECT"],
+    ),
+    (
+        re.compile(r"(?:grants?|funding)\s+(?:connected\s+to|acknowledg(?:ed|ing)\s+by|for|of)\s+(.+)", re.IGNORECASE),
+        ["FUNDS", "AWARDED_BY", "ACKNOWLEDGES_GRANT"],
+        ["GRANT"],
+    ),
+    (
+        re.compile(r"(?:research\s+papers?|papers?|publications?)\s+(?:written|authored|published)\s+by\s+(.+)", re.IGNORECASE),
+        ["AUTHORED"],
+        ["PAPER"],
+    ),
+    (
+        re.compile(r"(?:patents?)\s+(?:invented|filed|authored)\s+by\s+(.+)", re.IGNORECASE),
+        ["INVENTED"],
+        ["PATENT"],
+    ),
+    (
+        re.compile(r"(?:students?)\s+(?:supervised|guided|advised|mentored)\s+by\s+(.+)", re.IGNORECASE),
+        ["SUPERVISES"],
+        ["STUDENT"],
+    ),
+    (
+        re.compile(r"(?:projects?)\s+(?:led|headed|directed)\s+by\s+(.+)", re.IGNORECASE),
+        ["LEADS"],
+        ["PROJECT"],
+    ),
+    (
+        re.compile(r"(?:internships?|interns?)\s+(?:at|with|in)\s+(.+)", re.IGNORECASE),
+        ["INTERNED_AT"],
+        ["STUDENT", "ORGANIZATION"],
+    ),
+    (
+        re.compile(r"(?:documents?|records?|entities|items)\s+(?:related|connected|linked)\s+to\s+(.+)", re.IGNORECASE),
+        None,
+        None,
+    ),
+]
+
+
+def parse_relationship_intent(query: str) -> tuple[list[str] | None, list[str] | None, str] | None:
+    """Detect natural-language relationship queries and return (relation_types, target_types, anchor_term)."""
+    cleaned = query.strip().rstrip("?.!")
+    if not cleaned:
+        return None
+    for pattern, rel_types, target_types in _REL_INTENT_PATTERNS:
+        m = pattern.search(cleaned)
+        if m:
+            anchor = m.group(1).strip()
+            if anchor:
+                return rel_types, target_types, anchor
+    return None
+
+
+def score_entity_match(
+    query: str,
+    *,
+    label: str,
+    identifier: str | None = None,
+    doc_titles: list[str] | None = None,
+    filenames: list[str] | None = None,
+    doc_ids: list[str] | None = None,
+) -> tuple[float, str] | None:
+    """Rank exact, partial, and fuzzy matches across entity labels, identifiers, and linked documents."""
+    q_raw = query.strip()
+    if not q_raw:
+        return None
+    q_norm = normalize_name(q_raw)
+    q_id = normalize_identifier(q_raw) or ""
+    q_lower = q_raw.lower()
+
+    label_norm = normalize_name(label)
+    ident_norm = normalize_identifier(identifier) or ""
+
+    # 1. Exact matches (highest priority)
+    if ident_norm and q_id and ident_norm == q_id:
+        return 1.0, "exact"
+    if any(did.lower() == q_lower for did in (doc_ids or [])):
+        return 1.0, "exact"
+    if label_norm == q_norm:
+        return 0.98, "exact"
+    if any(normalize_name(t) == q_norm for t in (doc_titles or [])):
+        return 0.96, "exact"
+    if any(f.lower() == q_lower for f in (filenames or [])):
+        return 0.95, "exact"
+
+    # 2. Prefix / partial substring matches
+    if ident_norm and q_id and q_id in ident_norm:
+        return 0.91 if ident_norm.startswith(q_id) else 0.87, "partial"
+    if any(q_lower in did.lower() for did in (doc_ids or [])) and len(q_lower) >= 4:
+        return 0.90, "partial"
+    if q_norm in label_norm:
+        return 0.88 if label_norm.startswith(q_norm) else 0.83, "partial"
+    if any(q_norm in normalize_name(t) for t in (doc_titles or [])):
+        return 0.81, "partial"
+    if any(q_lower in f.lower() for f in (filenames or [])):
+        return 0.80, "partial"
+
+    # 3. Fuzzy matching for minor spelling differences
+    if len(q_norm) >= 3:
+        best_ratio = difflib.SequenceMatcher(None, q_norm, label_norm).ratio()
+        for token in label_norm.split():
+            if len(token) >= 3:
+                best_ratio = max(best_ratio, difflib.SequenceMatcher(None, q_norm, token).ratio())
+        for title in doc_titles or []:
+            best_ratio = max(best_ratio, difflib.SequenceMatcher(None, q_norm, normalize_name(title)).ratio())
+        if best_ratio >= 0.72:
+            return round(0.60 + (best_ratio - 0.72) * 0.65, 4), "fuzzy"
+
+    return None
+
+
+@graph_router.get("/graph/search", response_model=GraphSearchResponse)
+def search_knowledge_graph(
+    q: str = Query(min_length=1, max_length=300),
+    limit: int = Query(default=20, ge=1, le=50),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> GraphSearchResponse:
+    """RBAC-enforced intelligent search over authorized graph entities, documents, and relationship paths."""
+    query = q.strip()
+    if not query:
+        return GraphSearchResponse(query=q, results=[], paths=[], semantic_used=False)
+
+    vis_pred = visible_documents(current_user, include_archived=False)
+    vis_docs = db.execute(
+        sa.select(
+            Document.id,
+            Document.active_version_id,
+            Document.title,
+            Document.category,
+            Document.student_roll,
+            Document.reference_number,
+            DocumentVersion.original_filename,
+        )
+        .join(DocumentVersion, DocumentVersion.id == Document.active_version_id)
+        .where(vis_pred, Document.active_version_id.is_not(None))
+    ).all()
+
+    if not vis_docs:
+        return GraphSearchResponse(query=query, results=[], paths=[], semantic_used=False)
+
+    ver_to_doc_info: dict[uuid.UUID, dict[str, Any]] = {}
+    visible_version_ids: list[uuid.UUID] = []
+    for row in vis_docs:
+        visible_version_ids.append(row.active_version_id)
+        ver_to_doc_info[row.active_version_id] = {
+            "document_id": str(row.id),
+            "title": row.title,
+            "category": row.category,
+            "student_roll": row.student_roll,
+            "reference_number": row.reference_number,
+            "filename": row.original_filename,
+        }
+
+    # Fetch all authorized entity mentions
+    mention_rows = db.execute(
+        sa.select(
+            DocumentEntity.entity_id,
+            DocumentEntity.version_id,
+            Entity.type,
+            Entity.identifier,
+            DocumentEntity.mention_name,
+            DocumentEntity.confidence,
+        )
+        .join(Entity, Entity.id == DocumentEntity.entity_id)
+        .where(DocumentEntity.version_id.in_(visible_version_ids))
+        .order_by(DocumentEntity.confidence.desc())
+    ).all()
+
+    entities_idx: dict[uuid.UUID, dict[str, Any]] = {}
+    for row in mention_rows:
+        dinfo = ver_to_doc_info.get(row.version_id)
+        if not dinfo:
+            continue
+        entry = entities_idx.get(row.entity_id)
+        if entry is None:
+            label = (row.mention_name or row.identifier or "").strip() or row.type
+            entry = {
+                "node_id": str(row.entity_id),
+                "type": row.type,
+                "label": label,
+                "identifier": row.identifier,
+                "doc_ids": [],
+                "doc_titles": [],
+                "filenames": [],
+                "categories": [],
+            }
+            entities_idx[row.entity_id] = entry
+        if dinfo["document_id"] not in entry["doc_ids"]:
+            entry["doc_ids"].append(dinfo["document_id"])
+            entry["doc_titles"].append(dinfo["title"])
+            if dinfo["filename"]:
+                entry["filenames"].append(dinfo["filename"])
+            if dinfo["category"] and dinfo["category"] not in entry["categories"]:
+                entry["categories"].append(dinfo["category"])
+
+    # Score direct entity + document matches
+    scored: dict[uuid.UUID, GraphSearchResultOut] = {}
+    for eid, info in entities_idx.items():
+        res = score_entity_match(
+            query,
+            label=info["label"],
+            identifier=info["identifier"],
+            doc_titles=info["doc_titles"],
+            filenames=info["filenames"],
+            doc_ids=info["doc_ids"],
+        )
+        if res is not None:
+            sc, mtype = res
+            cat = info["categories"][0] if info["categories"] else None
+            distinction = info["identifier"] or (info["doc_titles"][0] if info["doc_titles"] else None)
+            scored[eid] = GraphSearchResultOut(
+                node_id=info["node_id"],
+                type=info["type"],
+                label=info["label"],
+                identifier=info["identifier"],
+                category=cat,
+                distinction=distinction,
+                match_type=mtype,
+                score=sc,
+                document_ids=info["doc_ids"],
+                document_title=info["doc_titles"][0] if info["doc_titles"] else None,
+                filename=info["filenames"][0] if info["filenames"] else None,
+            )
+
+    # Natural-language relationship intent traversal over authorized edges
+    paths_out: list[GraphSearchPathOut] = []
+    intent = parse_relationship_intent(query)
+    if intent is not None:
+        rel_types, target_types, anchor_term = intent
+        anchor_candidates: list[tuple[float, uuid.UUID]] = []
+        for eid, info in entities_idx.items():
+            m = score_entity_match(
+                anchor_term,
+                label=info["label"],
+                identifier=info["identifier"],
+                doc_titles=info["doc_titles"],
+                filenames=info["filenames"],
+                doc_ids=info["doc_ids"],
+            )
+            if m is not None:
+                anchor_candidates.append((m[0], eid))
+        anchor_candidates.sort(key=lambda x: x[0], reverse=True)
+        anchor_ids = [eid for _, eid in anchor_candidates[:5]]
+
+        if anchor_ids:
+            edge_rows = db.execute(
+                sa.select(
+                    Relationship.id,
+                    Relationship.source_entity_id,
+                    Relationship.target_entity_id,
+                    Relationship.relation_type,
+                    RelationshipEvidence.status,
+                )
+                .join(RelationshipEvidence, RelationshipEvidence.relationship_id == Relationship.id)
+                .where(RelationshipEvidence.version_id.in_(visible_version_ids))
+            ).all()
+
+            adj: dict[uuid.UUID, list[tuple[uuid.UUID, uuid.UUID, str, bool]]] = {}
+            for er in edge_rows:
+                if er.source_entity_id not in entities_idx or er.target_entity_id not in entities_idx:
+                    continue
+                is_conf = er.status == "CONFIRMED"
+                adj.setdefault(er.source_entity_id, []).append((er.target_entity_id, er.id, er.relation_type, is_conf))
+                adj.setdefault(er.target_entity_id, []).append((er.source_entity_id, er.id, er.relation_type, is_conf))
+
+            seen_path_keys: set[str] = set()
+            for anchor_id in anchor_ids:
+                anchor_info = entities_idx[anchor_id]
+                # 1-hop and 2-hop BFS
+                queue: list[tuple[list[uuid.UUID], list[uuid.UUID], list[str], bool]] = [
+                    ([anchor_id], [], [], True)
+                ]
+                while queue:
+                    npath, epath, rpath, all_conf = queue.pop(0)
+                    cur = npath[-1]
+                    if len(epath) >= 1:
+                        cur_info = entities_idx[cur]
+                        rel_ok = rel_types is None or any(r in rel_types for r in rpath)
+                        type_ok = target_types is None or cur_info["type"] in target_types
+                        if rel_ok and type_ok:
+                            pkey = "->".join(str(x) for x in npath)
+                            if pkey not in seen_path_keys:
+                                seen_path_keys.add(pkey)
+                                label_parts = [entities_idx[npath[0]]["label"]]
+                                for idx_r, rtype in enumerate(rpath):
+                                    label_parts.append(rtype)
+                                    label_parts.append(entities_idx[npath[idx_r + 1]]["label"])
+                                paths_out.append(
+                                    GraphSearchPathOut(
+                                        id=pkey,
+                                        label=" → ".join(label_parts),
+                                        node_ids=[str(x) for x in npath],
+                                        edge_ids=[str(x) for x in epath],
+                                        relation_types=rpath,
+                                        target_node_id=str(cur),
+                                        confirmed=all_conf,
+                                    )
+                                )
+                                if cur not in scored:
+                                    scored[cur] = GraphSearchResultOut(
+                                        node_id=cur_info["node_id"],
+                                        type=cur_info["type"],
+                                        label=cur_info["label"],
+                                        identifier=cur_info["identifier"],
+                                        category=cur_info["categories"][0] if cur_info["categories"] else None,
+                                        distinction=f"Via {anchor_info['label']} ({' → '.join(rpath)})",
+                                        match_type="relationship",
+                                        score=0.86 if len(epath) == 1 else 0.78,
+                                        document_ids=cur_info["doc_ids"],
+                                        document_title=cur_info["doc_titles"][0] if cur_info["doc_titles"] else None,
+                                        filename=cur_info["filenames"][0] if cur_info["filenames"] else None,
+                                    )
+                    if len(epath) < 2:
+                        for nxt, eid_edge, rtype, is_conf in adj.get(cur, []):
+                            if nxt not in npath:
+                                queue.append((npath + [nxt], epath + [eid_edge], rpath + [rtype], all_conf and is_conf))
+
+    # Semantic matching via MiniLM embeddings when available
+    semantic_used = False
+    embed_fn = get_intelligence_callable("embed_query")
+    if embed_fn is not None and len(query) >= 3:
+        try:
+            q_vec = embed_fn(query)
+            if isinstance(q_vec, list) and len(q_vec) == 384:
+                semantic_used = True
+                dist_expr = DocumentEmbedding.embedding.cosine_distance(q_vec)
+                sem_rows = db.execute(
+                    sa.select(
+                        DocumentEmbedding.version_id,
+                        (1.0 - dist_expr).label("sim"),
+                    )
+                    .where(DocumentEmbedding.version_id.in_(visible_version_ids))
+                    .order_by(dist_expr.asc())
+                    .limit(10)
+                ).all()
+                top_ver_sim: dict[uuid.UUID, float] = {}
+                for srow in sem_rows:
+                    sim = float(srow.sim)
+                    if sim >= 0.35:
+                        top_ver_sim[srow.version_id] = max(top_ver_sim.get(srow.version_id, 0.0), sim)
+                if top_ver_sim:
+                    sem_entities = db.execute(
+                        sa.select(DocumentEntity.entity_id, DocumentEntity.version_id)
+                        .where(DocumentEntity.version_id.in_(list(top_ver_sim.keys())))
+                    ).all()
+                    for se in sem_entities:
+                        if se.entity_id not in scored and se.entity_id in entities_idx:
+                            info = entities_idx[se.entity_id]
+                            sim = top_ver_sim.get(se.version_id, 0.4)
+                            scored[se.entity_id] = GraphSearchResultOut(
+                                node_id=info["node_id"],
+                                type=info["type"],
+                                label=info["label"],
+                                identifier=info["identifier"],
+                                category=info["categories"][0] if info["categories"] else None,
+                                distinction=f"Semantic match · {info['doc_titles'][0]}" if info["doc_titles"] else "Semantic match",
+                                match_type="semantic",
+                                score=round(min(0.75, sim), 4),
+                                document_ids=info["doc_ids"],
+                                document_title=info["doc_titles"][0] if info["doc_titles"] else None,
+                                filename=info["filenames"][0] if info["filenames"] else None,
+                            )
+        except Exception:
+            semantic_used = False
+
+    sorted_results = sorted(scored.values(), key=lambda r: (-r.score, r.label.lower()))[:limit]
+    return GraphSearchResponse(
+        query=query,
+        results=sorted_results,
+        paths=paths_out[:12],
+        semantic_used=semantic_used,
+    )

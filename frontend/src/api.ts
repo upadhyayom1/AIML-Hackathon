@@ -174,7 +174,41 @@ export type AuditListResponse = {
   offset: number
 }
 
-export type GraphNodeOut = { id: string; type: string; label: string }
+export type GraphNodeOut = {
+  id: string
+  type: string
+  label: string
+  identifier?: string | null
+  document_ids?: string[]
+}
+export type GraphSearchResultOut = {
+  node_id: string
+  type: string
+  label: string
+  identifier?: string | null
+  category?: string | null
+  distinction?: string | null
+  match_type: string
+  score: number
+  document_ids: string[]
+  document_title?: string | null
+  filename?: string | null
+}
+export type GraphSearchPathOut = {
+  id: string
+  label: string
+  node_ids: string[]
+  edge_ids: string[]
+  relation_types: string[]
+  target_node_id: string
+  confirmed: boolean
+}
+export type GraphSearchResponse = {
+  query: string
+  results: GraphSearchResultOut[]
+  paths: GraphSearchPathOut[]
+  semantic_used: boolean
+}
 export type GraphEvidenceOut = { document_id: string; page: number; text: string }
 export type GraphEdgeOut = {
   id: string
@@ -464,6 +498,9 @@ export const api = {
   getGraph: (token: string, params: { document_id?: string; depth?: number; max_nodes?: number } = {}) =>
     requestJson<GraphResponse>(`/graph${buildQuery(params)}`, { token }),
 
+  searchGraph: (token: string, q: string, limit = 20) =>
+    requestJson<GraphSearchResponse>(`/graph/search${buildQuery({ q, limit })}`, { token }),
+
   getRelatedDocuments: (token: string, docId: string, limit = 20) =>
     requestJson<RelatedDocumentOut[]>(`/documents/${encodeURIComponent(docId)}/related${buildQuery({ limit })}`, { token }),
 
@@ -481,6 +518,135 @@ export const api = {
       token,
       body: payload,
     }),
+
+  // --- Two-Way Routing & Notifications ---
+  listNotifications: (token: string, unreadOnly = false) =>
+    requestJson<NotificationListResponse>(`/notifications${buildQuery({ unread_only: unreadOnly || undefined })}`, { token }),
+
+  markNotificationRead: (token: string, notificationId: string) =>
+    requestJson<NotificationItem>(`/notifications/${encodeURIComponent(notificationId)}/read`, { method: 'POST', token }),
+
+  markAllNotificationsRead: (token: string) =>
+    requestJson<{ updated: number }>('/notifications/read-all', { method: 'POST', token }),
+
+  getStudentSummary: (token: string) =>
+    requestJson<StudentSummaryOut>('/student/summary', { token }),
+
+  listStudentDocuments: (token: string, category?: string) =>
+    requestJson<RoutingDocumentOut[]>(`/student/documents${buildQuery({ category: category || undefined })}`, { token }),
+
+  listStudentSubmissions: (token: string) =>
+    requestJson<StudentSubmissionOut[]>('/student/submissions', { token }),
+
+  submitStudentDocument: (
+    token: string,
+    payload: { file: File; category?: string; intended_recipient?: string; title?: string; notes?: string },
+  ) => {
+    const form = new FormData()
+    form.append('file', payload.file)
+    if (payload.category) form.append('category', payload.category)
+    if (payload.intended_recipient) form.append('intended_recipient', payload.intended_recipient)
+    if (payload.title) form.append('title', payload.title)
+    if (payload.notes) form.append('notes', payload.notes)
+    return requestJson<{ document: StudentSubmissionOut; job_id: string }>('/student/submissions', {
+      method: 'POST',
+      token,
+      body: form,
+    })
+  },
+
+  resubmitStudentCorrection: (token: string, docId: string, file: File, notes?: string) => {
+    const form = new FormData()
+    form.append('file', file)
+    if (notes) form.append('notes', notes)
+    return requestJson<{ document: StudentSubmissionOut; job_id: string }>(
+      `/student/submissions/${encodeURIComponent(docId)}/resubmit`,
+      { method: 'POST', token, body: form },
+    )
+  },
+
+  fetchStudentSubmissionFile: (token: string, docId: string, versionId?: string) =>
+    requestBlob(`/student/submissions/${encodeURIComponent(docId)}/file${buildQuery({ version_id: versionId })}`, token),
+
+  searchStudents: (token: string, q?: string) =>
+    requestJson<StudentDirectoryItem[]>(`/routing/students${buildQuery({ q: q || undefined })}`, { token }),
+
+  getRoutingSummary: (token: string) =>
+    requestJson<RoutingSummaryOut>('/routing/summary', { token }),
+
+  listIncomingSubmissions: (token: string, params: { review_status?: string; category?: string } = {}) =>
+    requestJson<RoutingDocumentOut[]>(`/routing/incoming-submissions${buildQuery(params)}`, { token }),
+
+  listStudentDistribution: (token: string, routing_status?: string) =>
+    requestJson<RoutingDocumentOut[]>(`/routing/student-distribution${buildQuery({ routing_status: routing_status || undefined })}`, { token }),
+
+  listUnassignedDocuments: (token: string) =>
+    requestJson<RoutingDocumentOut[]>('/routing/unassigned', { token }),
+
+  assignDocumentStudent: (
+    token: string,
+    docId: string,
+    payload: { student_id?: string; student_roll?: string; reason: string; approve_publication?: boolean },
+  ) =>
+    requestJson<RoutingDocumentOut>(`/routing/documents/${encodeURIComponent(docId)}/assign-student`, {
+      method: 'POST',
+      token,
+      body: payload,
+    }),
+
+  publishDocumentToStudent: (
+    token: string,
+    docId: string,
+    payload: { reason: string; student_id?: string; student_roll?: string },
+  ) =>
+    requestJson<RoutingDocumentOut>(`/routing/documents/${encodeURIComponent(docId)}/publish`, {
+      method: 'POST',
+      token,
+      body: payload,
+    }),
+
+  withdrawDocumentFromStudent: (token: string, docId: string, reason: string) =>
+    requestJson<RoutingDocumentOut>(`/routing/documents/${encodeURIComponent(docId)}/withdraw`, {
+      method: 'POST',
+      token,
+      body: { reason },
+    }),
+
+  reviewStudentSubmission: (
+    token: string,
+    docId: string,
+    payload: {
+      action: 'APPROVE' | 'REJECT' | 'REQUEST_CORRECTION' | 'UNDER_REVIEW'
+      remarks?: string
+      internal_remarks?: string
+      category?: string
+      publish_to_student?: boolean
+      assigned_reviewer_id?: string
+    },
+  ) =>
+    requestJson<RoutingDocumentOut>(`/routing/submissions/${encodeURIComponent(docId)}/review`, {
+      method: 'POST',
+      token,
+      body: payload,
+    }),
+
+  uploadDocumentsForStudent: (
+    token: string,
+    files: File[],
+    opts: { recipient_student_id?: string; student_roll?: string; allow_duplicate?: boolean } = {},
+  ) => {
+    const form = new FormData()
+    files.forEach(f => form.append('files', f))
+    form.append('intended_recipient_type', 'STUDENT')
+    if (opts.recipient_student_id) form.append('recipient_student_id', opts.recipient_student_id)
+    if (opts.student_roll) form.append('student_roll', opts.student_roll)
+    if (opts.allow_duplicate) form.append('allow_duplicate', 'true')
+    return requestJson<{ items: UploadItemResult[] }>('/documents/upload', {
+      method: 'POST',
+      token,
+      body: form,
+    })
+  },
 }
 
 export type AssistantCitation = {
@@ -566,4 +732,101 @@ export type AssistantQueryResponse = {
     included_graph_document_ids: string[]
     graph_expansion_enabled: boolean
   }
+}
+
+export type NotificationItem = {
+  id: string
+  user_id: string
+  document_id: string | null
+  type: string
+  title: string
+  message: string
+  is_read: boolean
+  created_at: string
+}
+
+export type NotificationListResponse = {
+  items: NotificationItem[]
+  unread_count: number
+  total: number
+}
+
+export type StudentDirectoryItem = {
+  id: string
+  username: string
+  display_name: string
+  roll_number: string | null
+  identity_verified: boolean
+  active: boolean
+}
+
+export type RoutingDocumentOut = {
+  id: string
+  title: string
+  filename: string
+  category: string
+  group: string
+  sensitivity: string
+  status: string
+  student_roll: string | null
+  student_name: string | null
+  uploaded_by: string | null
+  uploader_name: string | null
+  uploader_role: string | null
+  owner_student_id: string | null
+  recipient_student_id: string | null
+  intended_recipient_type: string
+  submission_type: string
+  routing_status: string
+  review_status: string
+  review_remarks: string | null
+  internal_remarks: string | null
+  assigned_reviewer_id: string | null
+  assigned_reviewer_name: string | null
+  approved_by: string | null
+  approved_at: string | null
+  published_at: string | null
+  student_visible: boolean
+  detected_student_rolls: string[]
+  review_reasons: unknown[]
+  active_version_id: string | null
+  pending_version_id: string | null
+  version_count: number
+  is_new: boolean
+  created_at: string
+  updated_at: string
+}
+
+export type StudentSubmissionOut = {
+  id: string
+  title: string
+  filename: string
+  category: string
+  submission_type: string
+  intended_recipient_type: string
+  routing_status: string
+  review_status: string
+  review_remarks: string | null
+  student_roll: string | null
+  student_visible: boolean
+  ai_status: string
+  versions: VersionOut[]
+  created_at: string
+  updated_at: string
+}
+
+export type RoutingSummaryOut = {
+  incoming_submissions: number
+  pending_reviews: number
+  published_student_documents: number
+  unassigned_documents: number
+  correction_requests: number
+}
+
+export type StudentSummaryOut = {
+  my_documents: number
+  my_submissions: number
+  pending_corrections: number
+  new_documents: number
+  unread_notifications: number
 }

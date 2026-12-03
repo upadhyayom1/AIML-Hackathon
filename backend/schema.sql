@@ -55,6 +55,21 @@ CREATE TABLE IF NOT EXISTS documents (
     reference_number TEXT,
     metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
     student_visible BOOLEAN NOT NULL DEFAULT FALSE,
+    uploaded_by UUID REFERENCES users(id),
+    uploader_role TEXT,
+    owner_student_id UUID REFERENCES users(id),
+    recipient_student_id UUID REFERENCES users(id),
+    intended_recipient_type TEXT NOT NULL DEFAULT 'DEPARTMENT',
+    submission_type TEXT NOT NULL DEFAULT 'DEPARTMENT_RECORD',
+    routing_status TEXT NOT NULL DEFAULT 'DEPARTMENT_LIBRARY',
+    review_status TEXT NOT NULL DEFAULT 'PENDING',
+    review_remarks TEXT,
+    internal_remarks TEXT,
+    assigned_reviewer_id UUID REFERENCES users(id),
+    approved_by UUID REFERENCES users(id),
+    approved_at TIMESTAMPTZ,
+    published_at TIMESTAMPTZ,
+    detected_student_rolls JSONB NOT NULL DEFAULT '[]'::jsonb,
     archived_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -63,14 +78,44 @@ CREATE TABLE IF NOT EXISTS documents (
     ),
     CONSTRAINT chk_documents_student_visible_safe CHECK (
         student_visible = FALSE OR (
-            group_name = 'STUDENT'
-            AND category IN ('INTERNSHIP', 'SCHOLARSHIP', 'BT_PROJECT')
+            group_name IN ('STUDENT', 'DEPARTMENT')
+            AND category IN ('INTERNSHIP', 'SCHOLARSHIP', 'BT_PROJECT', 'MBA_RECORD', 'OFFICIAL_NOTICE')
             AND sensitivity IN ('PUBLIC', 'INTERNAL', 'RESTRICTED')
             AND status = 'READY'
             AND student_roll IS NOT NULL
             AND active_version_id IS NOT NULL
             AND jsonb_array_length(sensitivity_flags) = 0
         )
+    )
+);
+
+-- Idempotent routing/ownership columns for existing databases
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS uploaded_by UUID REFERENCES users(id);
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS uploader_role TEXT;
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS owner_student_id UUID REFERENCES users(id);
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS recipient_student_id UUID REFERENCES users(id);
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS intended_recipient_type TEXT NOT NULL DEFAULT 'DEPARTMENT';
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS submission_type TEXT NOT NULL DEFAULT 'DEPARTMENT_RECORD';
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS routing_status TEXT NOT NULL DEFAULT 'DEPARTMENT_LIBRARY';
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS review_status TEXT NOT NULL DEFAULT 'PENDING';
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS review_remarks TEXT;
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS internal_remarks TEXT;
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS assigned_reviewer_id UUID REFERENCES users(id);
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS approved_by UUID REFERENCES users(id);
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS approved_at TIMESTAMPTZ;
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS published_at TIMESTAMPTZ;
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS detected_student_rolls JSONB NOT NULL DEFAULT '[]'::jsonb;
+
+ALTER TABLE documents DROP CONSTRAINT IF EXISTS chk_documents_student_visible_safe;
+ALTER TABLE documents ADD CONSTRAINT chk_documents_student_visible_safe CHECK (
+    student_visible = FALSE OR (
+        group_name IN ('STUDENT', 'DEPARTMENT')
+        AND category IN ('INTERNSHIP', 'SCHOLARSHIP', 'BT_PROJECT', 'MBA_RECORD', 'OFFICIAL_NOTICE')
+        AND sensitivity IN ('PUBLIC', 'INTERNAL', 'RESTRICTED')
+        AND status = 'READY'
+        AND student_roll IS NOT NULL
+        AND active_version_id IS NOT NULL
+        AND jsonb_array_length(sensitivity_flags) = 0
     )
 );
 
@@ -232,7 +277,12 @@ CREATE TABLE IF NOT EXISTS audit_logs (
             'DOCUMENT_CLASSIFIED', 'METADATA_UPDATED', 'REVIEWED',
             'VERSION_CREATED', 'VERSION_PROMOTED', 'VERSION_DELETED',
             'DOCUMENT_ARCHIVED', 'DOCUMENT_RESTORED', 'DOCUMENT_DELETED',
-            'USER_CREATED', 'ROLE_CHANGED'
+            'USER_CREATED', 'ROLE_CHANGED',
+            'STUDENT_SUBMISSION_CREATED', 'CORRECTION_UPLOADED',
+            'OWNERSHIP_ASSIGNED', 'RECIPIENT_CHANGED',
+            'SUBMISSION_APPROVED', 'SUBMISSION_REJECTED', 'CORRECTION_REQUESTED',
+            'DOCUMENT_PUBLISHED', 'DOCUMENT_WITHDRAWN', 'DOCUMENT_DOWNLOADED',
+            'ROUTING_UPDATED', 'REVIEWER_ASSIGNED'
         )
     ),
     document_id UUID,
@@ -243,6 +293,49 @@ CREATE TABLE IF NOT EXISTS audit_logs (
     details JSONB NOT NULL DEFAULT '{}'::jsonb,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+ALTER TABLE audit_logs DROP CONSTRAINT IF EXISTS audit_logs_action_check;
+ALTER TABLE audit_logs ADD CONSTRAINT audit_logs_action_check CHECK (
+    action IN (
+        'DOCUMENT_UPLOADED', 'OCR_STARTED', 'OCR_COMPLETED', 'OCR_FAILED',
+        'DOCUMENT_CLASSIFIED', 'METADATA_UPDATED', 'REVIEWED',
+        'VERSION_CREATED', 'VERSION_PROMOTED', 'VERSION_DELETED',
+        'DOCUMENT_ARCHIVED', 'DOCUMENT_RESTORED', 'DOCUMENT_DELETED',
+        'USER_CREATED', 'ROLE_CHANGED',
+        'STUDENT_SUBMISSION_CREATED', 'CORRECTION_UPLOADED',
+        'OWNERSHIP_ASSIGNED', 'RECIPIENT_CHANGED',
+        'SUBMISSION_APPROVED', 'SUBMISSION_REJECTED', 'CORRECTION_REQUESTED',
+        'DOCUMENT_PUBLISHED', 'DOCUMENT_WITHDRAWN', 'DOCUMENT_DOWNLOADED',
+        'ROUTING_UPDATED', 'REVIEWER_ASSIGNED'
+    )
+);
+
+-- 12. In-App Notifications
+CREATE TABLE IF NOT EXISTS notifications (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    document_id UUID REFERENCES documents(id) ON DELETE CASCADE,
+    type TEXT NOT NULL,
+    title TEXT NOT NULL,
+    message TEXT NOT NULL,
+    is_read BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_notifications_user_unread
+    ON notifications (user_id, is_read, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_documents_routing_status
+    ON documents (routing_status, review_status);
+
+CREATE INDEX IF NOT EXISTS idx_documents_owner_student
+    ON documents (owner_student_id) WHERE owner_student_id IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_documents_recipient_student
+    ON documents (recipient_student_id) WHERE recipient_student_id IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_documents_submission_type
+    ON documents (submission_type);
 
 -- Deferred Physical File Deletion Retry Queue
 CREATE TABLE IF NOT EXISTS pending_file_deletions (

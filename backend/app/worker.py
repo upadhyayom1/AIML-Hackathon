@@ -38,6 +38,7 @@ from app.db import (
 )
 from app.documents import resolve_storage_file
 from app.graph import find_candidates, persist_version_graph, prune_orphan_graph_rows
+from app.routing import extract_roll_numbers, route_after_processing
 
 logger = logging.getLogger("campusvault.worker")
 if not logger.handlers:
@@ -620,6 +621,18 @@ def commit_intelligence_result(
         doc.metadata_json = validated["metadata"]
         # Clear student visibility on promotion; only human review can enable it
         doc.student_visible = False
+
+        detected_rolls = extract_roll_numbers(
+            validated["pages"],
+            validated["student_roll"],
+            validated["entities"],
+        )
+        route_after_processing(
+            db,
+            doc,
+            detected_rolls=detected_rolls,
+            is_resubmission=was_revision,
+        )
         doc.updated_at = utcnow()
 
         job.status = "COMPLETED"

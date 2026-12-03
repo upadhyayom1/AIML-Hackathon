@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import {
+  ArrowLeft,
   ArrowRight,
   ChevronRight,
   Crosshair,
@@ -13,13 +14,21 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
+  Search,
   Sparkles,
   Tag,
   UserRound,
   Workflow,
   X,
 } from 'lucide-react'
-import { api, ApiError, type GraphEdgeOut, type GraphNodeOut } from './api'
+import {
+  api,
+  ApiError,
+  type GraphEdgeOut,
+  type GraphNodeOut,
+  type GraphSearchPathOut,
+  type GraphSearchResultOut,
+} from './api'
 import './knowledge-graph.css'
 
 type Kind = 'document' | 'person' | 'project'
@@ -382,11 +391,28 @@ export default function KnowledgeGraph({
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
 
-  // Separate Hover (temporary) vs Selection (persistent)
+  // Separate Hover (temporary) vs Click Selection vs Search Selection vs Path Highlighting
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null)
+  const [searchSelectedId, setSearchSelectedId] = useState<string | null>(null)
+  const [selectedPath, setSelectedPath] = useState<{
+    id: string
+    label: string
+    nodeIds: Set<string>
+    edgeIds: Set<string>
+  } | null>(null)
   const [hoveredId, setHoveredId] = useState<string | null>(null)
   const [hoveredEdgeId, setHoveredEdgeId] = useState<string | null>(null)
+
+  // Search bar & autocomplete state
+  const [searchQuery, setSearchQuery] = useState('')
+  const [searchOpen, setSearchOpen] = useState(false)
+  const [searchLoading, setSearchLoading] = useState(false)
+  const [remoteResults, setRemoteResults] = useState<GraphSearchResultOut[]>([])
+  const [remotePaths, setRemotePaths] = useState<GraphSearchPathOut[]>([])
+  const [activeOptionIdx, setActiveOptionIdx] = useState(0)
+  const [breadcrumbs, setBreadcrumbs] = useState<{ id: string; label: string }[]>([])
+  const [previousCamera, setPreviousCamera] = useState<{ pan: Point; zoom: number } | null>(null)
 
   const [draggingId, setDraggingId] = useState<string | null>(null)
   const [isPanning, setIsPanning] = useState(false)
@@ -404,13 +430,47 @@ export default function KnowledgeGraph({
   const [reloadTick, setReloadTick] = useState(0)
 
   const viewportRef = useRef<HTMLDivElement | null>(null)
+  const searchShellRef = useRef<HTMLDivElement | null>(null)
   const hoverTimerRef = useRef<number | null>(null)
   const tidyTimerRef = useRef<number | null>(null)
+  const cameraAnimRef = useRef<number | null>(null)
+  const savedVisibilityRef = useRef<{ showSuggested: boolean; showDisconnected: boolean } | null>(null)
   const didDragRef = useRef(false)
   const panRef = useRef(pan)
   const zoomRef = useRef(zoom)
   panRef.current = pan
   zoomRef.current = zoom
+
+  const cancelCameraAnim = useCallback(() => {
+    if (cameraAnimRef.current !== null) {
+      window.cancelAnimationFrame(cameraAnimRef.current)
+      cameraAnimRef.current = null
+    }
+  }, [])
+
+  const animateCameraTo = useCallback((targetPan: Point, targetZoom: number, durationMs = 650) => {
+    cancelCameraAnim()
+    const startPan = { ...panRef.current }
+    const startZoom = zoomRef.current
+    const clampedZoom = clamp(+targetZoom.toFixed(3), MIN_ZOOM, MAX_ZOOM)
+    const startTime = performance.now()
+
+    const step = (now: number) => {
+      const t = Math.min(1, (now - startTime) / durationMs)
+      const ease = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2
+      setZoom(startZoom + (clampedZoom - startZoom) * ease)
+      setPan({
+        x: startPan.x + (targetPan.x - startPan.x) * ease,
+        y: startPan.y + (targetPan.y - startPan.y) * ease,
+      })
+      if (t < 1) {
+        cameraAnimRef.current = window.requestAnimationFrame(step)
+      } else {
+        cameraAnimRef.current = null
+      }
+    }
+    cameraAnimRef.current = window.requestAnimationFrame(step)
+  }, [cancelCameraAnim])
 
   const centerGraphInViewport = useCallback((targetZoom = 1, nodePositions?: Record<string, Point>) => {
     const vp = viewportRef.current
@@ -481,7 +541,54 @@ export default function KnowledgeGraph({
     return () => {
       if (hoverTimerRef.current !== null) window.clearTimeout(hoverTimerRef.current)
       if (tidyTimerRef.current !== null) window.clearTimeout(tidyTimerRef.current)
+      cancelCameraAnim()
     }
+  }, [cancelCameraAnim])
+
+  // Debounced backend search for entities, documents, semantic matches, and relationship paths
+  useEffect(() => {
+    const q = searchQuery.trim()
+    if (!q) {
+      setRemoteResults([])
+      setRemotePaths([])
+      setSearchLoading(false)
+      return
+    }
+    let cancelled = false
+    setSearchLoading(true)
+    const timer = window.setTimeout(() => {
+      api.searchGraph(token, q, 20)
+        .then(res => {
+          if (cancelled) return
+          setRemoteResults(res.results)
+          setRemotePaths(res.paths)
+          setActiveOptionIdx(0)
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setRemoteResults([])
+            setRemotePaths([])
+          }
+        })
+        .finally(() => {
+          if (!cancelled) setSearchLoading(false)
+        })
+    }, 200)
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
+  }, [token, searchQuery])
+
+  // Close search dropdown on outside click
+  useEffect(() => {
+    const onMouseDown = (e: MouseEvent) => {
+      if (searchShellRef.current && !searchShellRef.current.contains(e.target as Node)) {
+        setSearchOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', onMouseDown)
+    return () => document.removeEventListener('mousedown', onMouseDown)
   }, [])
 
   useEffect(() => {
@@ -675,6 +782,7 @@ export default function KnowledgeGraph({
     const startClientY = event.clientY
     const startPan = panRef.current
     let moved = false
+    cancelCameraAnim()
     setIsPanning(true)
 
     const handleMove = (moveEvent: PointerEvent) => {
@@ -776,18 +884,276 @@ export default function KnowledgeGraph({
     tidyTimerRef.current = window.setTimeout(() => setIsTidying(false), 450)
   }, [rawNodes, visibleEdges, selectedId])
 
-  const handleFocusSelected = useCallback(() => {
-    if (!selectedNode || !viewportRef.current) return
-    const rect = viewportRef.current.getBoundingClientRect()
-    const targetZ = Math.max(zoomRef.current, 1.2)
-    setZoom(targetZ)
-    setPan({
-      x: Math.round(rect.width / 2 - selectedNode.x * targetZ),
-      y: Math.round(rect.height / 2 - selectedNode.y * targetZ),
+  const focusNodeWithNeighborhood = useCallback((targetNodeId: string, overridePos?: Record<string, Point>) => {
+    const vp = viewportRef.current
+    if (!vp) return
+    const rect = vp.getBoundingClientRect()
+    if (!rect.width || !rect.height) return
+
+    const posSource = overridePos || positions
+    const targetPos = posSource[targetNodeId]
+    if (!targetPos) return
+
+    const neighbors = adjacencyMap.get(targetNodeId) ?? new Set<string>()
+    const neighborCount = neighbors.size
+
+    // Smart zoom based on local neighborhood size
+    let targetZoom = neighborCount <= 2 ? 1.42 : neighborCount <= 6 ? 1.22 : 1.0
+    if (neighborCount > 0 && neighborCount <= 8) {
+      let minX = targetPos.x
+      let maxX = targetPos.x
+      let minY = targetPos.y
+      let maxY = targetPos.y
+      for (const nid of neighbors) {
+        const np = posSource[nid]
+        if (!np) continue
+        if (np.x < minX) minX = np.x
+        if (np.x > maxX) maxX = np.x
+        if (np.y < minY) minY = np.y
+        if (np.y > maxY) maxY = np.y
+      }
+      const spanW = Math.max(220, maxX - minX + 200)
+      const spanH = Math.max(180, maxY - minY + 160)
+      const fitZ = Math.min((rect.width - 80) / spanW, (rect.height - 120) / spanH)
+      targetZoom = clamp(Math.min(targetZoom, Math.max(0.88, fitZ)), 0.85, 1.55)
+    }
+
+    const targetPan = {
+      x: Math.round(rect.width / 2 - targetPos.x * targetZoom),
+      y: Math.round(rect.height / 2 - targetPos.y * targetZoom),
+    }
+    animateCameraTo(targetPan, targetZoom, 650)
+  }, [positions, adjacencyMap, animateCameraTo])
+
+  const focusPathInViewport = useCallback((nodeIds: string[]) => {
+    const vp = viewportRef.current
+    if (!vp || !nodeIds.length) return
+    const rect = vp.getBoundingClientRect()
+    if (!rect.width || !rect.height) return
+
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity
+    let count = 0
+    for (const nid of nodeIds) {
+      const p = positions[nid]
+      if (!p) continue
+      count += 1
+      if (p.x < minX) minX = p.x
+      if (p.x > maxX) maxX = p.x
+      if (p.y < minY) minY = p.y
+      if (p.y > maxY) maxY = p.y
+    }
+    if (!count) return
+
+    const padX = 150
+    const padY = 120
+    const boxW = Math.max(240, maxX - minX + padX * 2)
+    const boxH = Math.max(180, maxY - minY + padY * 2)
+    const targetZ = clamp(Math.min((rect.width - 64) / boxW, (rect.height - 96) / boxH), MIN_ZOOM, 1.45)
+    const cx = (minX + maxX) / 2
+    const cy = (minY + maxY) / 2
+    animateCameraTo({
+      x: Math.round(rect.width / 2 - cx * targetZ),
+      y: Math.round(rect.height / 2 - cy * targetZ),
+    }, targetZ, 700)
+  }, [positions, animateCameraTo])
+
+  const ensureNodeVisible = useCallback((targetNodeId: string) => {
+    const currentlyVisible = visibleRawNodes.some(n => n.id === targetNodeId)
+    if (!currentlyVisible) {
+      if (!savedVisibilityRef.current) {
+        savedVisibilityRef.current = { showSuggested, showDisconnected }
+      }
+      if (!showDisconnected) setShowDisconnected(true)
+      if (!showSuggested) setShowSuggested(true)
+    }
+  }, [visibleRawNodes, showDisconnected, showSuggested])
+
+  const handleReturnPreviousCamera = useCallback(() => {
+    if (!previousCamera) return
+    animateCameraTo(previousCamera.pan, previousCamera.zoom, 600)
+    setPreviousCamera(null)
+  }, [previousCamera, animateCameraTo])
+
+  const handleClearSearch = useCallback(() => {
+    setSearchQuery('')
+    setSearchOpen(false)
+    setRemoteResults([])
+    setRemotePaths([])
+    setSearchSelectedId(null)
+    setSelectedPath(null)
+    setBreadcrumbs([])
+    if (savedVisibilityRef.current) {
+      setShowSuggested(savedVisibilityRef.current.showSuggested)
+      setShowDisconnected(savedVisibilityRef.current.showDisconnected)
+      savedVisibilityRef.current = null
+    }
+    if (previousCamera) {
+      animateCameraTo(previousCamera.pan, previousCamera.zoom, 600)
+      setPreviousCamera(null)
+    }
+  }, [previousCamera, animateCameraTo])
+
+  const navigateToGraphNode = useCallback((
+    targetNodeId: string,
+    opts: { fromSearch?: boolean; appendBreadcrumb?: boolean; pathHighlight?: GraphSearchPathOut | null } = {},
+  ) => {
+    const rawTarget = rawNodes.find(n => n.id === targetNodeId)
+    if (!rawTarget) return
+
+    if (!previousCamera) {
+      setPreviousCamera({ pan: { ...panRef.current }, zoom: zoomRef.current })
+    }
+    ensureNodeVisible(targetNodeId)
+    setSelectedEdgeId(null)
+    setSelectedId(targetNodeId)
+    if (opts.fromSearch) {
+      setSearchSelectedId(targetNodeId)
+    }
+    if (opts.pathHighlight !== undefined) {
+      setSelectedPath(
+        opts.pathHighlight
+          ? {
+              id: opts.pathHighlight.id,
+              label: opts.pathHighlight.label,
+              nodeIds: new Set(opts.pathHighlight.node_ids),
+              edgeIds: new Set(opts.pathHighlight.edge_ids),
+            }
+          : null,
+      )
+    }
+
+    setBreadcrumbs(prev => {
+      if (opts.appendBreadcrumb) {
+        const idx = prev.findIndex(b => b.id === targetNodeId)
+        if (idx >= 0) return prev.slice(0, idx + 1)
+        return [...prev, { id: targetNodeId, label: rawTarget.label }]
+      }
+      return [{ id: targetNodeId, label: rawTarget.label }]
     })
-  }, [selectedNode])
+
+    window.requestAnimationFrame(() => {
+      if (opts.pathHighlight) {
+        focusPathInViewport(opts.pathHighlight.node_ids)
+      } else {
+        focusNodeWithNeighborhood(targetNodeId)
+      }
+    })
+  }, [rawNodes, previousCamera, ensureNodeVisible, focusNodeWithNeighborhood, focusPathInViewport])
+
+  const handleSelectSearchResult = useCallback((result: GraphSearchResultOut) => {
+    setSearchOpen(false)
+    const existsLocally = rawNodes.some(n => n.id === result.node_id)
+    if (existsLocally) {
+      navigateToGraphNode(result.node_id, { fromSearch: true, pathHighlight: null })
+      return
+    }
+    // If node is outside initial 120-node slice, fetch its subgraph by document_id and merge
+    const firstDocId = result.document_ids[0]
+    if (!firstDocId) return
+    api.getGraph(token, { document_id: firstDocId, depth: 2, max_nodes: 80 })
+      .then(sub => {
+        if (!sub.nodes.length) return
+        setRawNodes(prev => {
+          const seen = new Set(prev.map(n => n.id))
+          const added = sub.nodes.filter(n => !seen.has(n.id))
+          return added.length ? [...prev, ...added] : prev
+        })
+        setEdges(prev => {
+          const seen = new Set(prev.map(e => e.id))
+          const added = sub.edges.filter(e => !seen.has(e.id))
+          return added.length ? [...prev, ...added] : prev
+        })
+        setPositions(prev => {
+          const next = { ...prev }
+          sub.nodes.forEach((n, idx) => {
+            if (!next[n.id]) {
+              const angle = (idx / Math.max(1, sub.nodes.length)) * Math.PI * 2
+              next[n.id] = { x: 500 + Math.cos(angle) * 180, y: 310 + Math.sin(angle) * 140 }
+            }
+          })
+          return next
+        })
+        window.setTimeout(() => navigateToGraphNode(result.node_id, { fromSearch: true, pathHighlight: null }), 40)
+      })
+      .catch(() => onNotice?.('Could not load subgraph for selected entity.'))
+  }, [rawNodes, token, navigateToGraphNode, onNotice])
+
+  const handleSelectPath = useCallback((path: GraphSearchPathOut) => {
+    setSearchOpen(false)
+    navigateToGraphNode(path.target_node_id, { fromSearch: true, pathHighlight: path })
+  }, [navigateToGraphNode])
+
+  // Instant local search fallback/merge so exact node IDs & labels appear with 0ms latency
+  const mergedSearchResults = useMemo<GraphSearchResultOut[]>(() => {
+    const q = searchQuery.trim().toLowerCase()
+    if (!q) return []
+    const byId = new Map<string, GraphSearchResultOut>()
+    for (const r of remoteResults) {
+      byId.set(r.node_id, r)
+    }
+    for (const n of rawNodes) {
+      if (byId.has(n.id)) continue
+      const labelLow = n.label.toLowerCase()
+      const idLow = n.id.toLowerCase()
+      const identLow = (n.identifier || '').toLowerCase()
+      const docMatch = (n.document_ids || []).some(d => d.toLowerCase().includes(q))
+      if (labelLow.includes(q) || idLow.includes(q) || (identLow && identLow.includes(q)) || docMatch) {
+        const isExact = labelLow === q || identLow === q || idLow === q || (n.document_ids || []).some(d => d.toLowerCase() === q)
+        byId.set(n.id, {
+          node_id: n.id,
+          type: n.type,
+          label: n.label,
+          identifier: n.identifier,
+          distinction: n.identifier || shortNodeId(n.id),
+          match_type: isExact ? 'exact' : 'partial',
+          score: isExact ? 1.0 : 0.84,
+          document_ids: n.document_ids || [],
+        })
+      }
+    }
+    return Array.from(byId.values()).sort((a, b) => b.score - a.score || a.label.localeCompare(b.label)).slice(0, 15)
+  }, [searchQuery, remoteResults, rawNodes])
+
+  const totalDropdownOptions = remotePaths.length + mergedSearchResults.length
+
+  const handleSearchKeyDown = useCallback((e: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Escape') {
+      setSearchOpen(false)
+      return
+    }
+    if (!searchOpen && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+      setSearchOpen(true)
+      return
+    }
+    if (!totalDropdownOptions) return
+    if (e.key === 'ArrowDown') {
+      e.preventDefault()
+      setActiveOptionIdx(i => (i + 1) % totalDropdownOptions)
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault()
+      setActiveOptionIdx(i => (i - 1 + totalDropdownOptions) % totalDropdownOptions)
+    } else if (e.key === 'Enter') {
+      e.preventDefault()
+      if (activeOptionIdx < remotePaths.length) {
+        handleSelectPath(remotePaths[activeOptionIdx])
+      } else {
+        const res = mergedSearchResults[activeOptionIdx - remotePaths.length]
+        if (res) handleSelectSearchResult(res)
+      }
+    }
+  }, [searchOpen, totalDropdownOptions, activeOptionIdx, remotePaths, mergedSearchResults, handleSelectPath, handleSelectSearchResult])
+
+  const handleFocusSelected = useCallback(() => {
+    if (!selectedNode) return
+    focusNodeWithNeighborhood(selectedNode.id)
+  }, [selectedNode, focusNodeWithNeighborhood])
 
   const hoverActive = !draggingId && !isPanning && (hoveredId !== null || hoveredEdge !== null)
+  const searchHighlightActive = !hoverActive && (searchSelectedId !== null || selectedPath !== null)
+  const searchNeighborIds = useMemo(
+    () => (searchSelectedId ? adjacencyMap.get(searchSelectedId) ?? new Set<string>() : new Set<string>()),
+    [searchSelectedId, adjacencyMap],
+  )
   const zoomTierClass = zoom < 0.72 ? 'zoom-low' : zoom >= 1.15 ? 'zoom-high' : 'zoom-mid'
 
   function nodeClass(node: LayoutNode) {
@@ -795,18 +1161,26 @@ export default function KnowledgeGraph({
     const isNeighbor = hoveredNeighborIds.has(node.id)
     const isEdgeEndpoint = hoveredEdge !== null && (hoveredEdge.source === node.id || hoveredEdge.target === node.id)
     const isSelectedEndpoint = !hoverActive && selectedEdge !== null && (selectedEdge.source === node.id || selectedEdge.target === node.id)
-    const isBright = isHoveredNode || isNeighbor || isEdgeEndpoint || isSelectedEndpoint
-    const isDimmedByHover = hoverActive && !isBright
+
+    const isSearchSelected = searchSelectedId === node.id
+    const isSearchNeighbor = searchNeighborIds.has(node.id)
+    const isPathNode = selectedPath !== null && selectedPath.nodeIds.has(node.id)
+
+    const isBrightByHover = isHoveredNode || isNeighbor || isEdgeEndpoint
+    const isBrightBySearch = isSearchSelected || isSearchNeighbor || isPathNode || isSelectedEndpoint
+    const isDimmed = hoverActive ? !isBrightByHover : (searchHighlightActive && !isBrightBySearch)
 
     return [
       'kg-node',
       `kg-${node.kind}`,
       node.id === selectedId ? 'is-selected' : '',
+      isSearchSelected ? 'is-search-selected' : '',
+      isPathNode ? 'is-path-node' : '',
       isHoveredNode ? 'is-hovered-node' : '',
-      isNeighbor ? 'is-neighbor' : '',
+      isNeighbor || (!hoverActive && isSearchNeighbor) ? 'is-neighbor' : '',
       isEdgeEndpoint || isSelectedEndpoint ? 'is-edge-endpoint' : '',
       draggingId === node.id ? 'is-dragging' : '',
-      isDimmedByHover ? 'is-dimmed' : '',
+      isDimmed ? 'is-dimmed' : '',
     ].filter(Boolean).join(' ')
   }
 
@@ -815,6 +1189,20 @@ export default function KnowledgeGraph({
     () => (selectedNode ? nodeEdgesMap.get(selectedNode.id) ?? [] : []),
     [selectedNode, nodeEdgesMap],
   )
+  const groupedRelatedEntities = useMemo(() => {
+    if (!selectedNode) return []
+    const groups = new Map<string, { edge: GraphEdgeOut; other: LayoutNode }[]>()
+    for (const edge of selectedNodeEdges) {
+      const other = nodeById.get(edge.source === selectedNode.id ? edge.target : edge.source)
+      if (!other) continue
+      const bucket = groups.get(other.type) ?? []
+      if (!bucket.some(item => item.other.id === other.id && item.edge.type === edge.type)) {
+        bucket.push({ edge, other })
+        groups.set(other.type, bucket)
+      }
+    }
+    return Array.from(groups.entries()).sort((a, b) => b[1].length - a[1].length)
+  }, [selectedNode, selectedNodeEdges, nodeById])
   const selectedNodeEvidenceDocs = useMemo(() => {
     if (!selectedNode) return []
     return Array.from(
@@ -839,8 +1227,106 @@ export default function KnowledgeGraph({
   return (
     <div className="kg-page">
       <section className="kg-canvas-area" aria-label="Interactive knowledge graph">
-        {/* Compact floating graph toolbar */}
+        {/* Compact floating graph toolbar + Intelligent Search Bar */}
         <div className="kg-floating-top">
+          <div className="kg-search-shell" ref={searchShellRef}>
+            <div className="kg-search-input-wrap">
+              <Search size={16} color="#447e60" />
+              <input
+                type="text"
+                className="kg-search-input"
+                placeholder="Search documents, faculty, students, projects, grants, organizations..."
+                value={searchQuery}
+                aria-label="Search knowledge graph"
+                aria-expanded={searchOpen}
+                aria-autocomplete="list"
+                onFocus={() => { if (searchQuery.trim()) setSearchOpen(true) }}
+                onChange={e => {
+                  setSearchQuery(e.target.value)
+                  setSearchOpen(Boolean(e.target.value.trim()))
+                }}
+                onKeyDown={handleSearchKeyDown}
+              />
+              {previousCamera && (
+                <button type="button" className="kg-search-back-btn" onClick={handleReturnPreviousCamera} title="Return to previous camera view">
+                  <ArrowLeft size={12} /> Previous view
+                </button>
+              )}
+              {(searchQuery || searchSelectedId || selectedPath) && (
+                <button type="button" className="kg-search-clear" onClick={handleClearSearch} title="Clear search and restore graph">
+                  <X size={12} /> Clear
+                </button>
+              )}
+            </div>
+
+            {searchOpen && searchQuery.trim() && (
+              <div className="kg-search-dropdown" role="listbox" aria-label="Knowledge graph search results">
+                {searchLoading && !totalDropdownOptions && (
+                  <div className="kg-search-section-label">Searching knowledge graph…</div>
+                )}
+                {!searchLoading && !totalDropdownOptions && (
+                  <div className="kg-search-section-label">No matching authorized entities or paths found</div>
+                )}
+
+                {remotePaths.length > 0 && (
+                  <>
+                    <div className="kg-search-section-label">Relationship Paths</div>
+                    {remotePaths.map((p, idx) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        role="option"
+                        aria-selected={activeOptionIdx === idx}
+                        className={`kg-search-option ${activeOptionIdx === idx ? 'is-active' : ''}`}
+                        onClick={() => handleSelectPath(p)}
+                      >
+                        <span className="kg-node-icon"><GitBranch size={15} /></span>
+                        <span className="kg-search-option-copy">
+                          <strong>{p.label}</strong>
+                          <small>{p.confirmed ? 'Confirmed path' : 'Includes suggested link'} · {p.node_ids.length} nodes</small>
+                        </span>
+                        <span className="kg-search-badge relationship">PATH</span>
+                      </button>
+                    ))}
+                  </>
+                )}
+
+                {mergedSearchResults.length > 0 && (
+                  <>
+                    <div className="kg-search-section-label">Entities &amp; Documents</div>
+                    {mergedSearchResults.map((res, idx) => {
+                      const optIdx = remotePaths.length + idx
+                      const kind = classifyKind(res.type)
+                      return (
+                        <button
+                          key={res.node_id}
+                          type="button"
+                          role="option"
+                          aria-selected={activeOptionIdx === optIdx}
+                          className={`kg-search-option ${activeOptionIdx === optIdx ? 'is-active' : ''}`}
+                          onClick={() => handleSelectSearchResult(res)}
+                        >
+                          <span className={`kg-relation-icon ${kind}`}>
+                            {kind === 'document' ? <FileText size={15} /> : kind === 'person' ? <UserRound size={15} /> : <Workflow size={15} />}
+                          </span>
+                          <span className="kg-search-option-copy">
+                            <strong>{res.label}</strong>
+                            <small>
+                              {res.type}
+                              {res.category ? ` · ${res.category}` : ''}
+                              {res.distinction ? ` · ${res.distinction}` : ''}
+                            </small>
+                          </span>
+                          <span className={`kg-search-badge ${res.match_type}`}>{res.match_type.toUpperCase()}</span>
+                        </button>
+                      )
+                    })}
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+
           <div className="kg-canvas-controls" role="toolbar" aria-label="Graph navigation and layout controls">
             <select
               className="kg-layout-select"
@@ -949,17 +1435,21 @@ export default function KnowledgeGraph({
 
                   const isHoveredEdge = hoveredEdgeId === edge.id
                   const isSelectedEdge = !hoverActive && selectedEdgeId === edge.id
+                  const isPathEdge = !hoverActive && selectedPath !== null && selectedPath.edgeIds.has(edge.id)
                   const isConnectedToHoveredNode = hoveredId !== null && (edge.source === hoveredId || edge.target === hoveredId)
+                  const isConnectedToSearchNode = !hoverActive && searchSelectedId !== null && (edge.source === searchSelectedId || edge.target === searchSelectedId)
                   const isConnectedToSelected = !hoverActive && selectedId !== null && (edge.source === selectedId || edge.target === selectedId)
-                  const isActive = isHoveredEdge || isSelectedEdge || isConnectedToHoveredNode || isConnectedToSelected
-                  const isDimmed = hoverActive && !isHoveredEdge && !isConnectedToHoveredNode
+                  const isActive = isHoveredEdge || isSelectedEdge || isPathEdge || isConnectedToHoveredNode || isConnectedToSearchNode || isConnectedToSelected
+                  const isDimmed = hoverActive
+                    ? (!isHoveredEdge && !isConnectedToHoveredNode)
+                    : (searchHighlightActive && !isPathEdge && !isConnectedToSearchNode)
                   const isConfirmed = edge.status === 'CONFIRMED'
-                  const showEdgeLabel = isHoveredEdge || isSelectedEdge || (zoom >= 1.15 && showLabels && !hoverActive)
+                  const showEdgeLabel = isHoveredEdge || isSelectedEdge || isPathEdge || (zoom >= 1.15 && showLabels && !hoverActive)
 
                   return (
                     <g key={edge.id}>
                       <path
-                        className={`kg-edge ${isConfirmed ? 'is-confirmed' : 'is-suggested'} ${isActive ? 'is-active' : ''} ${isHoveredEdge || isSelectedEdge ? 'is-edge-hovered' : ''} ${isDimmed ? 'is-dimmed' : ''}`}
+                        className={`kg-edge ${isConfirmed ? 'is-confirmed' : 'is-suggested'} ${isActive ? 'is-active' : ''} ${isPathEdge ? 'is-path-edge' : ''} ${isHoveredEdge || isSelectedEdge ? 'is-edge-hovered' : ''} ${isDimmed ? 'is-dimmed' : ''}`}
                         d={geom.d}
                         markerEnd={isActive ? 'url(#kg-arrow-active)' : 'url(#kg-arrow)'}
                       />
@@ -1064,33 +1554,76 @@ export default function KnowledgeGraph({
               </button>
             </div>
 
+            {breadcrumbs.length > 0 && (
+              <div className="kg-breadcrumbs" aria-label="Navigation path">
+                {breadcrumbs.map((b, i) => (
+                  <span key={b.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                    {i > 0 && <ChevronRight size={11} />}
+                    <button
+                      type="button"
+                      className="kg-breadcrumb-btn"
+                      onClick={() => navigateToGraphNode(b.id, { fromSearch: true, appendBreadcrumb: true })}
+                    >
+                      {b.label}
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {selectedPath && (
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, marginBottom: 8, fontSize: 11, background: '#eef5fc', padding: '5px 8px', borderRadius: 6, color: '#1e4e79' }}>
+                <span>Path highlighted: {selectedPath.label}</span>
+                <button type="button" className="kg-search-clear" onClick={() => setSelectedPath(null)}>Clear path</button>
+              </div>
+            )}
+
             <div className="kg-divider" />
             <div className="kg-relations-title">
-              <strong>Relationships</strong>
+              <strong>Related entities</strong>
               <span>{selectedNodeEdges.length}</span>
             </div>
             <div className="kg-relations">
-              {selectedNodeEdges.map(edge => {
-                const other = nodeById.get(edge.source === selectedNode.id ? edge.target : edge.source)
-                if (!other) return null
-                return (
-                  <button
-                    key={edge.id}
-                    type="button"
-                    className="kg-relation"
-                    onClick={() => { setSelectedEdgeId(null); setSelectedId(other.id) }}
-                  >
-                    <span className={`kg-relation-icon ${other.kind}`}>
-                      {other.kind === 'document' ? <FileText size={15} /> : other.kind === 'person' ? <UserRound size={15} /> : <Workflow size={15} />}
-                    </span>
-                    <span>
-                      <small>{formatRelationType(edge.type)} · {edge.status} · {Math.round(edge.confidence * 100)}%</small>
-                      <strong>{other.label}</strong>
-                    </span>
-                    <ChevronRight size={14} />
-                  </button>
-                )
-              })}
+              {groupedRelatedEntities.map(([etype, list]) => (
+                <div key={etype} className="kg-related-group">
+                  <div className="kg-related-group-head">
+                    <span>{etype}</span>
+                    <span>{list.length}</span>
+                  </div>
+                  {list.map(({ edge, other }) => (
+                    <button
+                      key={`${edge.id}:${other.id}`}
+                      type="button"
+                      className="kg-relation"
+                      onClick={() => {
+                        const pathObj: GraphSearchPathOut = {
+                          id: `${selectedNode.id}->${other.id}`,
+                          label: `${selectedNode.label} → ${edge.type} → ${other.label}`,
+                          node_ids: [selectedNode.id, other.id],
+                          edge_ids: [edge.id],
+                          relation_types: [edge.type],
+                          target_node_id: other.id,
+                          confirmed: edge.status === 'CONFIRMED',
+                        }
+                        navigateToGraphNode(other.id, {
+                          fromSearch: true,
+                          appendBreadcrumb: true,
+                          pathHighlight: pathObj,
+                        })
+                      }}
+                    >
+                      <span className={`kg-relation-icon ${other.kind}`}>
+                        {other.kind === 'document' ? <FileText size={15} /> : other.kind === 'person' ? <UserRound size={15} /> : <Workflow size={15} />}
+                      </span>
+                      <span>
+                        <small>{formatRelationType(edge.type)} · {edge.status} · {Math.round(edge.confidence * 100)}%</small>
+                        <strong>{other.label}</strong>
+                      </span>
+                      <ChevronRight size={14} />
+                    </button>
+                  ))}
+                </div>
+              ))}
             </div>
 
             {selectedNodeEvidenceDocs.length > 0 && (

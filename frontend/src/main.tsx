@@ -1,18 +1,20 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { Activity, Archive, Check, ChevronRight, CircleHelp, CloudUpload, FileImage, FileSearch, FileText, FolderClosed, LayoutDashboard, Link2, LogOut, Menu, MoreHorizontal, Plus, Settings2, ShieldCheck, X } from 'lucide-react'
+import { Activity, Archive, Bell, Check, ChevronRight, CircleHelp, CloudUpload, FileImage, FileSearch, FileText, FolderClosed, Inbox, LayoutDashboard, Link2, LogOut, Menu, MoreHorizontal, Plus, Send, Settings2, ShieldCheck, X } from 'lucide-react'
 import './style.css'
-import { api, ApiError, type AssistantCitation, type AuthUser, type DocumentOut, type HealthResponse } from './api'
+import { api, ApiError, type AssistantCitation, type AuthUser, type DocumentOut, type HealthResponse, type NotificationItem, type RoutingSummaryOut, type StudentSummaryOut } from './api'
 import AdminPanel from './AdminPanel'
+import AdminRoutingView from './AdminRoutingView'
 import AuditView from './AuditView'
 import AuthPage from './AuthPage'
 import DocumentAssistant, { MAX_ASSISTANT_DOCS, type ChatMessageItem } from './DocumentAssistant'
 import DocumentDrawer from './DocumentDrawer'
 import DocumentsView from './DocumentsView'
 import KnowledgeGraph from './KnowledgeGraph'
+import StudentPortalView from './StudentPortalView'
 import UploadLab from './UploadLab'
 
-type View = 'Overview' | 'Upload lab' | 'Documents' | 'Needs review' | 'Related records' | 'Audit log' | 'Settings'
+type View = 'Overview' | 'Upload lab' | 'Documents' | 'Student routing' | 'My submissions' | 'Notifications' | 'Needs review' | 'Related records' | 'Audit log' | 'Settings'
 type TableRow = {
   id: string
   name: string
@@ -38,6 +40,9 @@ const NAV: { label: View; icon: React.ComponentType<{ size?: number; strokeWidth
   { label: 'Overview', icon: LayoutDashboard },
   { label: 'Upload lab', icon: CloudUpload },
   { label: 'Documents', icon: FolderClosed },
+  { label: 'Student routing', icon: Inbox },
+  { label: 'My submissions', icon: Send },
+  { label: 'Notifications', icon: Bell },
   { label: 'Needs review', icon: FileSearch },
   { label: 'Related records', icon: Link2 },
   { label: 'Audit log', icon: Activity },
@@ -107,6 +112,10 @@ function App() {
   const [docs, setDocs] = useState<DocumentOut[]>([])
   const [docsTotal, setDocsTotal] = useState(0)
   const [reviewDocs, setReviewDocs] = useState<DocumentOut[]>([])
+  const [routingSummary, setRoutingSummary] = useState<RoutingSummaryOut | null>(null)
+  const [studentSummary, setStudentSummary] = useState<StudentSummaryOut | null>(null)
+  const [deptNotifications, setDeptNotifications] = useState<NotificationItem[]>([])
+  const [unreadNotifCount, setUnreadNotifCount] = useState(0)
   const [health, setHealth] = useState<HealthResponse | null>(null)
   const [dataTick, setDataTick] = useState(0)
 
@@ -209,9 +218,30 @@ function App() {
       api.listDocuments(token, { status: 'NEEDS_REVIEW', limit: 100 })
         .then(res => { if (!cancelled) setReviewDocs(res.items) })
         .catch(() => {})
+      api.getRoutingSummary(token)
+        .then(s => { if (!cancelled) setRoutingSummary(s) })
+        .catch(() => {})
     } else {
       setReviewDocs([])
+      setRoutingSummary(null)
     }
+
+    if (user.role === 'STUDENT') {
+      api.getStudentSummary(token)
+        .then(s => { if (!cancelled) setStudentSummary(s) })
+        .catch(() => {})
+    } else {
+      setStudentSummary(null)
+    }
+
+    api.listNotifications(token)
+      .then(n => {
+        if (!cancelled) {
+          setDeptNotifications(n.items)
+          setUnreadNotifCount(n.unread_count)
+        }
+      })
+      .catch(() => {})
 
     return () => { cancelled = true }
   }, [token, user, dataTick, view])
@@ -228,12 +258,15 @@ function App() {
     const views: View[] = ['Overview']
     if (canUpload) views.push('Upload lab')
     views.push('Documents')
+    if (canReview) views.push('Student routing')
+    if (student) views.push('My submissions')
+    views.push('Notifications')
     if (canReview) views.push('Needs review')
     if (canViewGraph) views.push('Related records')
     if (canViewAudit) views.push('Audit log')
     views.push('Settings')
     return views
-  }, [user, canUpload, canReview, canViewGraph, canViewAudit])
+  }, [user, canUpload, canReview, student, canViewGraph, canViewAudit])
 
   const allDocRows = useMemo(
     () => (user ? docs.map(d => docToRow(d, user.display_name)) : []),
@@ -346,6 +379,15 @@ function App() {
               <Icon size={19} strokeWidth={1.8}/>
               <span>{label}</span>
               {label === 'Needs review' && reviewCount > 0 && <span className="nav-count">{reviewCount}</span>}
+              {label === 'Student routing' && routingSummary && (routingSummary.incoming_submissions + routingSummary.unassigned_documents) > 0 && (
+                <span className="nav-count">{routingSummary.incoming_submissions + routingSummary.unassigned_documents}</span>
+              )}
+              {label === 'My submissions' && studentSummary && studentSummary.pending_corrections > 0 && (
+                <span className="nav-count">{studentSummary.pending_corrections}</span>
+              )}
+              {label === 'Notifications' && unreadNotifCount > 0 && (
+                <span className="nav-count">{unreadNotifCount}</span>
+              )}
             </button>
           ))}
         </nav>
@@ -407,6 +449,7 @@ function App() {
               <p>{student ? 'Access your verified academic documents and certificates.' : 'Monitor records, processing queue, and documents awaiting review.'}</p>
             </div>
             {canUpload && <button className="primary-button" onClick={() => navigate('Upload lab')}><Plus size={18}/> Upload documents</button>}
+            {student && <button className="primary-button" onClick={() => navigate('My submissions')}><Plus size={18}/> Submit document</button>}
           </div>
           {student && !user.identity_verified && (
             <div className="search-error-banner" role="status" style={{ marginBottom: 16 }}>
@@ -414,10 +457,10 @@ function App() {
             </div>
           )}
           <div className="stats-grid">
-            <Metric label="Visible documents" value={String(docsTotal)} change={student ? 'Matched to your roll number' : 'Available in your workspace'} icon={<FolderClosed size={20}/>} tone="blue"/>
-            <Metric label="Classified" value={String(allDocRows.filter(r => r.status === 'Classified').length)} change="Indexed in archive" icon={<Check size={20}/>} tone="olive"/>
-            <Metric label="Needs review" value={canReview ? String(reviewCount) : '—'} change={canReview ? 'Awaiting verification' : 'Staff & Admin only'} icon={<FileSearch size={20}/>} tone="amber"/>
-            <Metric label="Processing queue" value={health ? String(health.worker_queue.queued_jobs + health.worker_queue.active_jobs) : '—'} change={health ? `${health.worker_queue.active_jobs} active` : 'Checking status'} icon={<Archive size={20}/>} tone="rose"/>
+            <Metric label={student ? 'My Documents' : 'Visible documents'} value={String(student && studentSummary ? studentSummary.my_documents : docsTotal)} change={student ? 'Approved for your roll number' : 'Available in your workspace'} icon={<FolderClosed size={20}/>} tone="blue"/>
+            <Metric label={student ? 'My Submissions' : 'Classified'} value={String(student && studentSummary ? studentSummary.my_submissions : allDocRows.filter(r => r.status === 'Classified').length)} change={student ? 'Sent to department' : 'Indexed in archive'} icon={<Check size={20}/>} tone="olive"/>
+            <Metric label={student ? 'Pending Corrections' : 'Needs review'} value={student && studentSummary ? String(studentSummary.pending_corrections) : (canReview ? String(reviewCount) : '—')} change={student ? 'Action required' : (canReview ? 'Awaiting verification' : 'Staff & Admin only')} icon={<FileSearch size={20}/>} tone="amber"/>
+            <Metric label={student ? 'New Documents' : 'Incoming Submissions'} value={student && studentSummary ? String(studentSummary.new_documents) : (routingSummary ? String(routingSummary.incoming_submissions) : (health ? String(health.worker_queue.queued_jobs + health.worker_queue.active_jobs) : '—'))} change={student ? 'Recently published' : (routingSummary ? `${routingSummary.unassigned_documents} unassigned` : 'Checking status')} icon={<Archive size={20}/>} tone="rose"/>
           </div>
           <div className="overview-grid">
             <section className="panel category-panel">
@@ -492,6 +535,106 @@ function App() {
               setDataTick(t => t + 1)
             }}
           />
+        )}
+
+        {view === 'Student routing' && canReview && (
+          <AdminRoutingView
+            token={token}
+            user={user}
+            dataTick={dataTick}
+            onOpenDocument={id => openDocumentDefault(id)}
+            onChanged={() => setDataTick(t => t + 1)}
+            onNotice={setNotice}
+          />
+        )}
+
+        {view === 'My submissions' && student && (
+          <StudentPortalView
+            token={token}
+            user={user}
+            initialTab="submissions"
+            dataTick={dataTick}
+            onOpenDocument={id => openDocumentDefault(id)}
+            onChanged={() => setDataTick(t => t + 1)}
+            onNotice={setNotice}
+          />
+        )}
+
+        {view === 'Notifications' && (
+          student ? (
+            <StudentPortalView
+              token={token}
+              user={user}
+              initialTab="notifications"
+              dataTick={dataTick}
+              onOpenDocument={id => openDocumentDefault(id)}
+              onChanged={() => setDataTick(t => t + 1)}
+              onNotice={setNotice}
+            />
+          ) : (
+            <section className="panel documents-panel">
+              <div className="table-heading" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <div>
+                  <strong>Department Notifications</strong>
+                  <span>Alerts for incoming student submissions and resubmitted corrections</span>
+                </div>
+                {unreadNotifCount > 0 && (
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    onClick={() => {
+                      void api.markAllNotificationsRead(token).then(() => setDataTick(t => t + 1))
+                    }}
+                  >
+                    Mark all read
+                  </button>
+                )}
+              </div>
+              {deptNotifications.length === 0 ? (
+                <div className="empty-results"><Bell size={28} /><strong>No notifications</strong><p>Incoming student submissions will trigger alerts here.</p></div>
+              ) : (
+                <div style={{ display: 'grid', gap: 8 }}>
+                  {deptNotifications.map(n => (
+                    <div
+                      key={n.id}
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: 12,
+                        padding: '12px 14px',
+                        borderRadius: 10,
+                        border: '1px solid rgba(15, 23, 42, 0.08)',
+                        background: n.is_read ? 'transparent' : 'rgba(37, 99, 235, 0.05)',
+                      }}
+                    >
+                      <div>
+                        <strong>{n.title}</strong>
+                        <div style={{ fontSize: 13 }}>{n.message}</div>
+                        <small style={{ opacity: 0.7 }}>{new Date(n.created_at).toLocaleString()}</small>
+                      </div>
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        {canReview && n.document_id && (
+                          <button type="button" className="secondary-button" onClick={() => navigate('Student routing')}>
+                            Open Routing
+                          </button>
+                        )}
+                        {!n.is_read && (
+                          <button
+                            type="button"
+                            className="primary-button"
+                            onClick={() => void api.markNotificationRead(token, n.id).then(() => setDataTick(t => t + 1))}
+                          >
+                            Mark read
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          )
         )}
 
         {view === 'Needs review' && canReview && <>
