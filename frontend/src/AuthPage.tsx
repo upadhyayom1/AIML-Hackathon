@@ -2,7 +2,7 @@ import { useState, type FormEvent } from 'react'
 import { AlertCircle, Building2, Eye, EyeOff, GraduationCap, LockKeyhole, ShieldCheck } from 'lucide-react'
 import './auth.css'
 
-export type UserRole = 'ADMIN' | 'FACULTY' | 'STAFF' | 'VIEWER' | 'STUDENT'
+export type UserRole = 'ADMIN' | 'STUDENT'
 export type AuthUser = {
   id: string
   username: string
@@ -112,7 +112,7 @@ export default function AuthPage({ apiBase, onAuthenticated }: AuthPageProps) {
             </div>
           </div>
           <h1>Role-based access to your department archive.</h1>
-          <p>Sign in with your Student, Department, or Admin credentials, or register a new Student account. CampusVault verifies your RBAC role and opens the right portal automatically.</p>
+          <p>Sign in with your Student or Department (Admin) credentials, or register a new Student account. CampusVault verifies your RBAC role and opens the right portal automatically.</p>
           <div className="auth-portals">
             <div className="auth-portal-info">
               <span className="auth-portal-icon student"><GraduationCap size={18} /></span>
@@ -124,8 +124,8 @@ export default function AuthPage({ apiBase, onAuthenticated }: AuthPageProps) {
             <div className="auth-portal-info">
               <span className="auth-portal-icon"><Building2 size={18} /></span>
               <div>
-                <strong>Department & Admin Portal</strong>
-                <small>Admin, Staff, Faculty, and Viewer accounts sign in here to access upload intake, review queues, and archive search.</small>
+                <strong>Department Portal (Admin)</strong>
+                <small>Department administrators sign in here to access upload intake, review queues, archive search, and knowledge graph.</small>
               </div>
             </div>
           </div>
@@ -169,7 +169,7 @@ export default function AuthPage({ apiBase, onAuthenticated }: AuthPageProps) {
                 id="auth-username"
                 type="text"
                 autoComplete="username"
-                placeholder={mode === 'login' ? 'Student, department, or admin username' : 'Choose a username'}
+                placeholder={mode === 'login' ? 'Student or admin username' : 'Choose a username'}
                 value={username}
                 onChange={e => setUsername(e.target.value)}
               />

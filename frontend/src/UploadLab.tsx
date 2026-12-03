@@ -42,7 +42,7 @@ export default function UploadLab({ apiBase = defaultApiBase, token = '', onNoti
     if (!reduced) await new Promise(resolve => window.setTimeout(resolve, 820))
     if (!apiBase || !token) {
       setStaged(current => current.map(item => batch.some(b => b.id === item.id) ? { ...item, stage: 'awaiting' } : item))
-      onNotice?.('Files queued at intake for OCR and classification.')
+      onNotice?.('Files are staged locally. Sign in with a Department Admin session to submit them.')
       setBusy(false)
       return
     }
