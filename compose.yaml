@@ -1,3 +1,5 @@
+name: campusvault
+
 services:
   db:
     image: pgvector/pgvector:pg16
@@ -8,7 +10,7 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-campusvault}
     volumes:
       - campusvault_pgdata:/var/lib/postgresql/data
-      - ./schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+      - ./backend/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-campusvault} -d ${POSTGRES_DB:-campusvault}"]
       interval: 5s
@@ -18,7 +20,7 @@ services:
 
   db-init:
     build:
-      context: .
+      context: ./backend
       dockerfile: Dockerfile
     restart: "no"
     depends_on:
@@ -31,7 +33,7 @@ services:
 
   api:
     build:
-      context: .
+      context: ./backend
       dockerfile: Dockerfile
     restart: unless-stopped
     depends_on:
@@ -45,18 +47,26 @@ services:
       JWT_TTL_MINUTES: ${JWT_TTL_MINUTES:-60}
       STORAGE_DIR: /app/storage
       MODEL_DIR: /app/models
-      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
       MAX_FILE_BYTES: ${MAX_FILE_BYTES:-52428800}
       MAX_BATCH: ${MAX_BATCH:-20}
       MAX_PAGES: ${MAX_PAGES:-200}
       WORKER_POLL_SECONDS: ${WORKER_POLL_SECONDS:-1}
+      WORKER_LEASE_SECONDS: ${WORKER_LEASE_SECONDS:-120}
+      WORKER_HEARTBEAT_SECONDS: ${WORKER_HEARTBEAT_SECONDS:-20}
+      WORKER_MAX_ATTEMPTS: ${WORKER_MAX_ATTEMPTS:-3}
       HF_HUB_OFFLINE: "1"
       TRANSFORMERS_OFFLINE: "1"
+      SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:-AdminDemo!2025}
+      SEED_STAFF_PASSWORD: ${SEED_STAFF_PASSWORD:-StaffDemo!2025}
+      SEED_FACULTY_PASSWORD: ${SEED_FACULTY_PASSWORD:-FacultyDemo!2025}
+      SEED_VIEWER_PASSWORD: ${SEED_VIEWER_PASSWORD:-ViewerDemo!2025}
+      SEED_STUDENT_PASSWORD: ${SEED_STUDENT_PASSWORD:-StudentDemo!2025}
     ports:
       - "${API_PORT:-8000}:8000"
     volumes:
-      - ./storage:/app/storage
-      - ./models:/app/models:ro
+      - ./backend/storage:/app/storage
+      - ./backend/models:/app/models:ro
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3)\""]
       interval: 10s
@@ -66,7 +76,7 @@ services:
 
   worker:
     build:
-      context: .
+      context: ./backend
       dockerfile: Dockerfile
     restart: unless-stopped
     depends_on:
@@ -91,14 +101,33 @@ services:
       TORCH_NUM_THREADS: ${TORCH_NUM_THREADS:-2}
     command: ["python", "-m", "app.worker"]
     volumes:
-      - ./storage:/app/storage
-      - ./models:/app/models:ro
+      - ./backend/storage:/app/storage
+      - ./backend/models:/app/models:ro
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import os, psycopg; psycopg.connect(os.environ['DATABASE_URL'].replace('postgresql+psycopg://','postgresql://')).close()\""]
       interval: 15s
       timeout: 5s
       retries: 5
       start_period: 10s
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-/api}
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "${FRONTEND_PORT:-5173}:80"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/ >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
 
 volumes:
   campusvault_pgdata:

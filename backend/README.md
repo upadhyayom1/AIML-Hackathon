@@ -70,16 +70,19 @@ Key variables:
 
 ## 4. Docker Compose Setup (Recommended)
 
+Run from the repository root (brings up `db`, `db-init`, `api`, `worker`, and `frontend`):
+
 ```bash
-cd backend
+cp .env.example .env
 docker compose up -d --build
 ```
 
 Services started:
 - `db` (`pgvector/pgvector:pg16`, private to internal network — not exposed publicly, persistent `campusvault_pgdata` volume).
 - `db-init` (runs `python -m app.db init` idempotently).
-- `api` (exposed on `http://localhost:8000`, mounts `./storage` and read-only `./models`).
-- `worker` (independent worker process running `python -m app.worker`, mounts `./storage` and read-only `./models`, `HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1`).
+- `api` (exposed on `http://localhost:8000`, mounts `./backend/storage` and read-only `./backend/models`).
+- `worker` (independent worker process running `python -m app.worker`, mounts `./backend/storage` and read-only `./backend/models`, `HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1`).
+- `frontend` (Vite React build served via nginx on `http://localhost:5173`, proxying `/api/*` to `http://api:8000`).
 
 ### Database Initialization & Demo Seeding
 
