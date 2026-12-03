@@ -54,6 +54,7 @@ type DocumentDrawerProps = {
   onClose: () => void
   onSelectDocId: (docId: string) => void
   onChanged: () => void
+  onDeleted?: (docId: string) => void
   onNotice: (message: string) => void
 }
 
@@ -68,6 +69,7 @@ export default function DocumentDrawer({
   onClose,
   onSelectDocId,
   onChanged,
+  onDeleted,
   onNotice,
 }: DocumentDrawerProps) {
   const isAdmin = user.role === 'ADMIN'
@@ -116,6 +118,7 @@ export default function DocumentDrawer({
 
   // Delete confirmation (Admin)
   const [deleteReason, setDeleteReason] = useState('')
+  const [confirmDeleteDoc, setConfirmDeleteDoc] = useState(false)
 
   function syncForms(d: DocumentOut) {
     setMetaTitle(d.title)
@@ -276,6 +279,7 @@ export default function DocumentDrawer({
       await api.deleteVersion(token, doc.id, versionId)
       onNotice('Historical revision deleted.')
       await loadAll(doc.id)
+      onChanged()
     } catch (err) {
       onNotice(err instanceof ApiError ? err.message : 'Could not delete revision.')
     } finally {
@@ -309,8 +313,14 @@ export default function DocumentDrawer({
     setBusy(true)
     try {
       await api.deleteDocument(token, doc.id, deleteReason.trim())
-      onNotice('Document permanently deleted.')
-      onChanged()
+      onNotice('Document permanently deleted from database and storage.')
+      setConfirmDeleteDoc(false)
+      setDeleteReason('')
+      if (onDeleted) {
+        onDeleted(doc.id)
+      } else {
+        onChanged()
+      }
       onClose()
     } catch (err) {
       onNotice(err instanceof ApiError ? err.message : 'Deletion failed.')
@@ -557,11 +567,38 @@ export default function DocumentDrawer({
                     {isAdmin && (
                       <>
                         <label>Permanent deletion reason
-                          <input value={deleteReason} onChange={e => setDeleteReason(e.target.value)} placeholder="Required to permanently delete"/>
+                          <input
+                            value={deleteReason}
+                            onChange={e => { setDeleteReason(e.target.value); setConfirmDeleteDoc(false) }}
+                            placeholder="Required to permanently delete"
+                          />
                         </label>
-                        <button className="danger-button compact-btn" disabled={busy} onClick={() => void handlePermanentDelete()}>
-                          <Trash2 size={14}/> Permanently delete
-                        </button>
+                        {!confirmDeleteDoc ? (
+                          <button
+                            className="danger-button compact-btn"
+                            disabled={busy || !deleteReason.trim()}
+                            onClick={() => setConfirmDeleteDoc(true)}
+                          >
+                            <Trash2 size={14}/> Permanently delete
+                          </button>
+                        ) : (
+                          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                            <button
+                              className="danger-button compact-btn"
+                              disabled={busy}
+                              onClick={() => void handlePermanentDelete()}
+                            >
+                              <Trash2 size={14}/> {busy ? 'Deleting…' : 'Confirm permanent delete'}
+                            </button>
+                            <button
+                              className="secondary-button compact-btn"
+                              disabled={busy}
+                              onClick={() => setConfirmDeleteDoc(false)}
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        )}
                       </>
                     )}
                   </div>

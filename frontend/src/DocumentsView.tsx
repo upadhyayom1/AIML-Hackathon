@@ -14,6 +14,7 @@ import {
   Search,
   SlidersHorizontal,
   Sparkles,
+  Trash2,
   X,
 } from 'lucide-react'
 import { api, ApiError, triggerBlobDownload, type AuthUser, type DocumentOut, type SearchResponse, type SearchResultItem } from './api'
@@ -143,6 +144,10 @@ type DocumentsViewProps = {
   onOpenUpload?: () => void
   onSelectDocId: (docId: string) => void
   onNotice: (message: string) => void
+  selectedAssistantIds?: string[]
+  onToggleAssistantDoc?: (docId: string) => void
+  onOpenAssistant?: () => void
+  onDocumentDeleted?: (docId: string) => void
 }
 
 export default function DocumentsView({
@@ -153,6 +158,10 @@ export default function DocumentsView({
   onOpenUpload,
   onSelectDocId,
   onNotice,
+  selectedAssistantIds,
+  onToggleAssistantDoc,
+  onOpenAssistant,
+  onDocumentDeleted,
 }: DocumentsViewProps) {
   const student = user.role === 'STUDENT'
   const isViewer = user.role === 'VIEWER'
@@ -166,6 +175,10 @@ export default function DocumentsView({
       : isFaculty
         ? ['Faculty', 'Department', 'Needs review']
         : ['Faculty', 'Department', 'Students', 'Needs review']
+
+  const [deleteTarget, setDeleteTarget] = useState<NormalizedRow | null>(null)
+  const [deleteReason, setDeleteReason] = useState('')
+  const [deleting, setDeleting] = useState(false)
 
   const [query, setQuery] = useState('')
   const [group, setGroup] = useState(initialGroup || 'All groups')
@@ -540,6 +553,74 @@ export default function DocumentsView({
           <span>{modeLabel ? `${modeLabel} · ` : ''}{total > 0 ? `Showing ${startIdx}–${endIdx}` : '0 shown'}</span>
         </div>
 
+        {isAdmin && deleteTarget && (
+          <div
+            className="drawer-form-card danger-zone"
+            role="alertdialog"
+            aria-label="Confirm permanent document deletion"
+            style={{ marginBottom: 14, padding: 14, borderRadius: 12, border: '1px solid rgba(220, 38, 38, 0.35)', background: 'rgba(220, 38, 38, 0.06)' }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+              <div>
+                <strong style={{ color: '#b91c1c' }}>Permanently delete “{deleteTarget.name}”?</strong>
+                <p style={{ margin: '4px 0 0', fontSize: 13 }}>
+                  This removes the PDF file, all versions, OCR pages, embeddings, and graph links from the database while keeping a <code>DOCUMENT_DELETED</code> audit record.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="icon-button"
+                aria-label="Cancel deletion"
+                disabled={deleting}
+                onClick={() => { setDeleteTarget(null); setDeleteReason('') }}
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <div style={{ display: 'flex', gap: 10, marginTop: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+              <input
+                type="text"
+                value={deleteReason}
+                onChange={e => setDeleteReason(e.target.value)}
+                placeholder="Deletion reason (required for audit log)"
+                disabled={deleting}
+                style={{ flex: '1 1 260px', minWidth: 200 }}
+              />
+              <button
+                type="button"
+                className="danger-button compact-btn"
+                disabled={deleting || !deleteReason.trim()}
+                onClick={async () => {
+                  if (!deleteTarget || !deleteReason.trim()) return
+                  setDeleting(true)
+                  try {
+                    await api.deleteDocument(token, deleteTarget.id, deleteReason.trim())
+                    onNotice(`Permanently deleted “${deleteTarget.name}” from database and storage.`)
+                    const deletedId = deleteTarget.id
+                    setDeleteTarget(null)
+                    setDeleteReason('')
+                    onDocumentDeleted?.(deletedId)
+                  } catch (err) {
+                    onNotice(err instanceof ApiError ? err.message : 'Permanent deletion failed.')
+                  } finally {
+                    setDeleting(false)
+                  }
+                }}
+              >
+                <Trash2 size={14} /> {deleting ? 'Deleting…' : 'Confirm permanent delete'}
+              </button>
+              <button
+                type="button"
+                className="secondary-button compact-btn"
+                disabled={deleting}
+                onClick={() => { setDeleteTarget(null); setDeleteReason('') }}
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
+
         <div className="table-scroll">
           <table className="doc-table">
             <thead>
@@ -570,8 +651,29 @@ export default function DocumentsView({
                   </td>
                   <td><span className="table-category">{item.category}</span></td>
                   <td className="table-date">{item.date}</td>
-                  <td><span className={`table-status ${item.status === 'Classified' ? 'classified' : 'review'}`}><span />{item.status}</span></td>
-                  <td><MoreHorizontal size={19} /></td>
+                  <td><span className={`table-status ${item.status === 'Classified' ? 'classified' : 'review'}`}><span/>{item.status}</span></td>
+                  <td onClick={e => e.stopPropagation()} style={{ whiteSpace: 'nowrap' }}>
+                    {isAdmin && (
+                      <button
+                        type="button"
+                        className="icon-button"
+                        aria-label={`Delete ${item.name}`}
+                        title="Permanently delete PDF (Admin only)"
+                        onClick={() => { setDeleteTarget(item); setDeleteReason('') }}
+                        style={{ marginRight: 4, color: '#b91c1c' }}
+                      >
+                        <Trash2 size={16} />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="icon-button"
+                      aria-label={`Open ${item.name}`}
+                      onClick={() => onSelectDocId(item.id)}
+                    >
+                      <MoreHorizontal size={19}/>
+                    </button>
+                  </td>
                 </tr>
               ))}
             </tbody>
