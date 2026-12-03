@@ -413,6 +413,7 @@ def upload_documents(
             version_id = uuid.uuid4()
             moved_rel_path = _move_staged_file(tmp_path, doc_id, version_id, ext)
             tmp_path = None
+            title = Path(safe_name).stem or safe_name
 
             doc = Document(
                 id=doc_id,
@@ -453,7 +454,7 @@ def upload_documents(
                 version_id=version_id,
                 sensitivity_snapshot="UNKNOWN",
                 owner_id_snapshot=current_user.id,
-                group_snapshot=initial_group,
+                group_snapshot="UNKNOWN",
                 details={
                     "filename": safe_name,
                     "size_bytes": size_bytes,
@@ -1440,6 +1441,7 @@ def delete_document_permanently(
     category_snap = doc.category
     active_ver_snap = doc.active_version_id
 
+    doc.student_visible = False
     doc.active_version_id = None
     doc.pending_version_id = None
     db.flush()
