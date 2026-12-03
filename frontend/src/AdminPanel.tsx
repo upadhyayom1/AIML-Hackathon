@@ -17,6 +17,9 @@ type AdminPanelProps = {
 
 export default function AdminPanel({ token, user, onSignOut, onNotice }: AdminPanelProps) {
   const isAdmin = user.role === 'ADMIN'
+  const canUpload = ['ADMIN', 'STAFF', 'FACULTY'].includes(user.role)
+  const canReview = ['ADMIN', 'STAFF'].includes(user.role)
+  const canViewGraph = user.role !== 'STUDENT'
   const portalLabel = user.role === 'STUDENT' ? 'Student portal' : 'Department portal'
 
   const [health, setHealth] = useState<HealthResponse | null>(null)
@@ -103,8 +106,10 @@ export default function AdminPanel({ token, user, onSignOut, onNotice }: AdminPa
           <div className="setting-detail"><span>Username</span><strong>@{user.username}</strong></div>
           <div className="setting-detail"><span>RBAC role</span><strong>{user.role}</strong></div>
           {user.roll_number && <div className="setting-detail"><span>Verified roll number</span><strong>{user.roll_number}</strong></div>}
-          <div className="setting-detail"><span>Upload &amp; review</span><strong>{isAdmin ? 'Allowed' : 'Restricted to Admin'}</strong></div>
-          <div className="setting-detail"><span>Knowledge graph</span><strong>{isAdmin ? 'Allowed' : 'Restricted to Admin'}</strong></div>
+          <div className="setting-detail"><span>Upload documents</span><strong>{canUpload ? 'Allowed' : 'Restricted'}</strong></div>
+          <div className="setting-detail"><span>Review &amp; audit log</span><strong>{canReview ? 'Allowed' : 'Restricted'}</strong></div>
+          <div className="setting-detail"><span>Knowledge graph</span><strong>{canViewGraph ? 'Allowed' : 'Restricted'}</strong></div>
+          <div className="setting-detail"><span>Permanent delete &amp; users</span><strong>{isAdmin ? 'Allowed (Admin)' : 'Admin only'}</strong></div>
           <div style={{ marginTop: 22 }}>
             <button type="button" className="secondary-button" onClick={onSignOut}><LogOut size={16}/> Sign out</button>
           </div>
@@ -125,13 +130,16 @@ export default function AdminPanel({ token, user, onSignOut, onNotice }: AdminPa
       {isAdmin && (
         <section className="panel admin-section">
           <div className="section-title">
-            <div><h2><Users size={16} style={{ verticalAlign: -2, marginRight: 6 }}/> User Management</h2><p>Provision Student or Department Admin accounts (<code>GET/POST/PATCH /api/users</code>).</p></div>
+            <div><h2><Users size={16} style={{ verticalAlign: -2, marginRight: 6 }}/> User Management</h2><p>Provision Admin, Faculty, Staff, Viewer, or Student accounts (<code>GET/POST/PATCH /api/users</code>).</p></div>
           </div>
           <form className="user-create-form" onSubmit={e => void handleCreateUser(e)}>
             <input placeholder="Username" value={newUsername} onChange={e => setNewUsername(e.target.value)} required/>
             <input placeholder="Full name" value={newDisplayName} onChange={e => setNewDisplayName(e.target.value)} required/>
             <select value={newRole} onChange={e => setNewRole(e.target.value as UserRole)}>
               <option value="STUDENT">STUDENT</option>
+              <option value="VIEWER">VIEWER</option>
+              <option value="FACULTY">FACULTY</option>
+              <option value="STAFF">STAFF</option>
               <option value="ADMIN">ADMIN</option>
             </select>
             {newRole === 'STUDENT' && (

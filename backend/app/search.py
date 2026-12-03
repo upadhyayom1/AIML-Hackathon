@@ -743,8 +743,8 @@ def _query_audit_logs(
     limit: int,
     offset: int,
 ) -> tuple[list[AuditLog], int]:
-    if user.role != "ADMIN":
-        raise AppError(403, "FORBIDDEN", "Audit logs are restricted to ADMIN")
+    if user.role not in ("ADMIN", "STAFF"):
+        raise AppError(403, "FORBIDDEN", "Audit logs are restricted to ADMIN and STAFF")
 
     filters: list[sa.ColumnElement[bool]] = [visible_audit_logs_filter(user)]
     if action:

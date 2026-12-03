@@ -413,13 +413,14 @@ def upload_documents(
             version_id = uuid.uuid4()
             moved_rel_path = _move_staged_file(tmp_path, doc_id, version_id, ext)
             tmp_path = None
+            initial_group = "FACULTY" if current_user.role == "FACULTY" else "UNKNOWN"
             title = Path(safe_name).stem or safe_name
 
             doc = Document(
                 id=doc_id,
                 owner_id=current_user.id,
                 category="UNKNOWN",
-                group_name="UNKNOWN",
+                group_name=initial_group,
                 title=title,
                 sensitivity="UNKNOWN",
                 status="PROCESSING",
@@ -454,7 +455,7 @@ def upload_documents(
                 version_id=version_id,
                 sensitivity_snapshot="UNKNOWN",
                 owner_id_snapshot=current_user.id,
-                group_snapshot="UNKNOWN",
+                group_snapshot=initial_group,
                 details={
                     "filename": safe_name,
                     "size_bytes": size_bytes,
@@ -581,7 +582,16 @@ def retry_job(
     if not can_view_job(db, current_user, doc, version):
         raise AppError(404, "JOB_NOT_FOUND", "Job not found")
 
-    allowed = current_user.role == "ADMIN" or can_edit_or_review(current_user, doc)
+    allowed = (
+        current_user.role == "ADMIN"
+        or can_edit_or_review(current_user, doc)
+        or (
+            current_user.role in ("STAFF", "FACULTY")
+            and (version.uploaded_by == current_user.id or doc.owner_id == current_user.id)
+            and doc.category != "UFM"
+            and doc.sensitivity != "CONFIDENTIAL"
+        )
+    )
     if not allowed:
         raise AppError(403, "FORBIDDEN", "Not permitted to retry this job")
 
@@ -932,6 +942,8 @@ def update_metadata(
         if new_cat not in cat_groups:
             raise AppError(400, "INVALID_CATEGORY", f"Unknown category '{new_cat}'")
         new_group = cat_groups[new_cat]
+        if current_user.role == "FACULTY" and new_group != "FACULTY":
+            raise AppError(403, "FORBIDDEN", "Faculty cannot reassign document outside FACULTY group")
         if new_cat != doc.category:
             changes["category"] = {"old": doc.category, "new": new_cat}
             changes["group"] = {"old": doc.group_name, "new": new_group}
@@ -1040,6 +1052,8 @@ def review_document(
         if new_cat not in cat_groups:
             raise AppError(400, "INVALID_CATEGORY", f"Unknown category '{new_cat}'")
         new_group = cat_groups[new_cat]
+        if current_user.role == "FACULTY" and new_group != "FACULTY":
+            raise AppError(403, "FORBIDDEN", "Faculty cannot reassign document outside FACULTY group")
         if new_cat != doc.category:
             changes["category"] = {"old": doc.category, "new": new_cat}
             changes["group"] = {"old": doc.group_name, "new": new_group}
@@ -1095,8 +1109,8 @@ def review_document(
 
     if payload.student_visible is not None:
         if payload.student_visible:
-            if current_user.role != "ADMIN":
-                raise AppError(403, "FORBIDDEN", "Only ADMIN may approve student visibility")
+            if current_user.role not in ("ADMIN", "STAFF"):
+                raise AppError(403, "FORBIDDEN", "Only ADMIN or STAFF may approve student visibility")
             _validate_student_visible_preconditions(doc)
         if payload.student_visible != doc.student_visible:
             changes["student_visible"] = {"old": doc.student_visible, "new": payload.student_visible}

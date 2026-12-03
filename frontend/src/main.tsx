@@ -156,7 +156,7 @@ function App() {
         if (!cancelled && err instanceof ApiError) setNotice(err.message)
       })
 
-    if (user.role === 'ADMIN') {
+    if (user.role === 'ADMIN' || user.role === 'STAFF') {
       api.listDocuments(token, { status: 'NEEDS_REVIEW', limit: 100 })
         .then(res => { if (!cancelled) setReviewDocs(res.items) })
         .catch(() => {})
@@ -169,10 +169,10 @@ function App() {
 
   const student = user?.role === 'STUDENT'
   const isAdmin = user?.role === 'ADMIN'
-  const canUpload = isAdmin
-  const canReview = isAdmin
-  const canViewGraph = isAdmin
-  const canViewAudit = isAdmin
+  const canUpload = user ? ['ADMIN', 'STAFF', 'FACULTY'].includes(user.role) : false
+  const canReview = user ? ['ADMIN', 'STAFF'].includes(user.role) : false
+  const canViewGraph = Boolean(user && !student)
+  const canViewAudit = user ? ['ADMIN', 'STAFF'].includes(user.role) : false
 
   const allowedViews = useMemo<View[]>(() => {
     if (!user) return ['Overview']
@@ -370,7 +370,7 @@ function App() {
           <div className="stats-grid">
             <Metric label="Visible documents" value={String(docsTotal)} change={student ? 'Matched to your roll number' : 'Across your RBAC scope'} icon={<FolderClosed size={20}/>} tone="blue"/>
             <Metric label="Classified" value={String(allDocRows.filter(r => r.status === 'Classified').length)} change="Indexed in archive" icon={<Check size={20}/>} tone="olive"/>
-            <Metric label="Needs review" value={canReview ? String(reviewCount) : '—'} change={canReview ? 'Awaiting verification' : 'Department Admin only'} icon={<FileSearch size={20}/>} tone="amber"/>
+            <Metric label="Needs review" value={canReview ? String(reviewCount) : '—'} change={canReview ? 'Awaiting verification' : 'Staff & Admin only'} icon={<FileSearch size={20}/>} tone="amber"/>
             <Metric label="Worker queue" value={health ? String(health.worker_queue.queued_jobs + health.worker_queue.active_jobs) : '—'} change={health ? `${health.worker_queue.active_jobs} active` : 'Checking API'} icon={<Archive size={20}/>} tone="rose"/>
           </div>
           <div className="overview-grid">

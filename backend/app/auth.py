@@ -139,6 +139,36 @@ def visible_documents(user: User, include_archived: bool = False) -> sa.ColumnEl
             return sa.true()
         return Document.archived_at.is_(None)
 
+    if user.role == "STAFF":
+        clauses: list[sa.ColumnElement[bool]] = [
+            Document.category != "UFM",
+            Document.sensitivity.in_(("PUBLIC", "INTERNAL", "RESTRICTED")),
+        ]
+        if not include_archived:
+            clauses.append(Document.archived_at.is_(None))
+        return sa.and_(*clauses)
+
+    if user.role == "FACULTY":
+        clauses = [
+            Document.category != "UFM",
+            Document.group_name.in_(("FACULTY", "DEPARTMENT")),
+            Document.sensitivity.in_(("PUBLIC", "INTERNAL")),
+            sa.or_(Document.status == "READY", Document.owner_id == user.id),
+        ]
+        if not include_archived:
+            clauses.append(Document.archived_at.is_(None))
+        return sa.and_(*clauses)
+
+    if user.role == "VIEWER":
+        return sa.and_(
+            Document.archived_at.is_(None),
+            Document.category != "UFM",
+            Document.group_name.in_(("FACULTY", "DEPARTMENT")),
+            Document.sensitivity.in_(("PUBLIC", "INTERNAL")),
+            Document.status == "READY",
+            Document.active_version_id.is_not(None),
+        )
+
     if user.role == "STUDENT":
         norm_roll = normalize_roll(user.roll_number)
         if not norm_roll:
@@ -174,11 +204,24 @@ def get_visible_document_or_404(
 
 
 def can_upload(user: User) -> bool:
-    return user.active and user.role == "ADMIN"
+    return user.active and user.role in ("ADMIN", "STAFF", "FACULTY")
 
 
 def can_edit_or_review(user: User, doc: Document) -> bool:
-    return user.active and user.role == "ADMIN"
+    if not user.active:
+        return False
+    if user.role == "ADMIN":
+        return True
+    if user.role == "STAFF":
+        return doc.category != "UFM" and doc.sensitivity in ("PUBLIC", "INTERNAL", "RESTRICTED")
+    if user.role == "FACULTY":
+        return (
+            doc.owner_id == user.id
+            and doc.group_name == "FACULTY"
+            and doc.category != "UFM"
+            and doc.sensitivity in ("PUBLIC", "INTERNAL")
+        )
+    return False
 
 
 def can_archive_or_restore(user: User, doc: Document) -> bool:
@@ -192,7 +235,16 @@ def can_manage_versions(user: User, doc: Document) -> bool:
 def can_view_job(db: Session, user: User, doc: Document, version: DocumentVersion) -> bool:
     if not user.active:
         return False
-    return user.role == "ADMIN"
+    if user.role == "ADMIN":
+        return True
+    if user.role in ("STUDENT", "VIEWER"):
+        return False
+    if version.uploaded_by == user.id or doc.owner_id == user.id:
+        if doc.category == "UFM" or doc.sensitivity == "CONFIDENTIAL":
+            return False
+        return True
+    visible = db.scalar(sa.select(Document.id).where(Document.id == doc.id, visible_documents(user, include_archived=True)))
+    return visible is not None
 
 
 def require_admin(user: User) -> None:
@@ -205,6 +257,23 @@ def visible_audit_logs_filter(user: User) -> sa.ColumnElement[bool]:
         return sa.false()
     if user.role == "ADMIN":
         return sa.true()
+    if user.role == "STAFF":
+        hidden_existing_doc = sa.exists(
+            sa.select(Document.id).where(
+                Document.id == AuditLog.document_id,
+                sa.or_(
+                    Document.category == "UFM",
+                    Document.sensitivity.in_(("CONFIDENTIAL", "UNKNOWN")),
+                ),
+            )
+        )
+        return sa.and_(
+            AuditLog.document_id.is_not(None),
+            AuditLog.action.notin_(("USER_CREATED", "ROLE_CHANGED")),
+            AuditLog.sensitivity_snapshot.in_(("PUBLIC", "INTERNAL", "RESTRICTED")),
+            sa.func.coalesce(AuditLog.details["category"].astext, "") != "UFM",
+            sa.not_(hidden_existing_doc),
+        )
     return sa.false()
 
 

@@ -65,8 +65,16 @@ export default function DocumentDrawer({
   onNotice,
 }: DocumentDrawerProps) {
   const isAdmin = user.role === 'ADMIN'
+  const canApproveStudent = user.role === 'ADMIN' || user.role === 'STAFF'
   const [tab, setTab] = useState<Tab>('overview')
   const [doc, setDoc] = useState<DocumentOut | null>(null)
+  const canEdit = Boolean(
+    doc && (
+      user.role === 'ADMIN'
+      || user.role === 'STAFF'
+      || (user.role === 'FACULTY' && doc.owner_id === user.id && doc.group === 'FACULTY')
+    ),
+  )
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -344,7 +352,7 @@ export default function DocumentDrawer({
               <button className={tab === 'pages' ? 'active' : ''} onClick={() => setTab('pages')}>Pages &amp; OCR</button>
               <button className={tab === 'versions' ? 'active' : ''} onClick={() => setTab('versions')}>Versions ({versions.length})</button>
               <button className={tab === 'related' ? 'active' : ''} onClick={() => setTab('related')}>Related ({related.length})</button>
-              {isAdmin && <button className={tab === 'manage' ? 'active' : ''} onClick={() => setTab('manage')}>Review &amp; Edit</button>}
+              {canEdit && <button className={tab === 'manage' ? 'active' : ''} onClick={() => setTab('manage')}>Review &amp; Edit</button>}
             </div>
 
             <div className="drawer-body">
@@ -415,7 +423,7 @@ export default function DocumentDrawer({
 
               {tab === 'versions' && (
                 <div className="detail-section">
-                  {isAdmin && (
+                  {canEdit && (
                     <div className="revision-upload-bar">
                       <input
                         ref={versionFileRef}
@@ -465,7 +473,7 @@ export default function DocumentDrawer({
                 </div>
               )}
 
-              {tab === 'manage' && isAdmin && (
+              {tab === 'manage' && canEdit && (
                 <div className="detail-section drawer-forms">
                   <div className="drawer-form-card">
                     <h4><ShieldCheck size={15}/> Review &amp; Approval</h4>
@@ -488,14 +496,18 @@ export default function DocumentDrawer({
                     <label>Student roll
                       <input value={revRoll} onChange={e => setRevRoll(e.target.value)} placeholder="e.g. 22BTCS088"/>
                     </label>
-                    <label className="checkbox-inline">
-                      <input type="checkbox" checked={revClearFlags} onChange={e => setRevClearFlags(e.target.checked)}/>
-                      <span>Clear sensitivity flags</span>
-                    </label>
-                    <label className="checkbox-inline">
-                      <input type="checkbox" checked={revStudentVisible} onChange={e => setRevStudentVisible(e.target.checked)}/>
-                      <span>Approve for student visibility</span>
-                    </label>
+                    {isAdmin && (
+                      <label className="checkbox-inline">
+                        <input type="checkbox" checked={revClearFlags} onChange={e => setRevClearFlags(e.target.checked)}/>
+                        <span>Clear sensitivity flags</span>
+                      </label>
+                    )}
+                    {canApproveStudent && (
+                      <label className="checkbox-inline">
+                        <input type="checkbox" checked={revStudentVisible} onChange={e => setRevStudentVisible(e.target.checked)}/>
+                        <span>Approve for student visibility</span>
+                      </label>
+                    )}
                     <label>Review reason
                       <input value={revReason} onChange={e => setRevReason(e.target.value)} placeholder="Reason for audit log"/>
                     </label>
@@ -535,12 +547,16 @@ export default function DocumentDrawer({
                     <button className="secondary-button compact-btn" disabled={busy} onClick={() => void handleArchiveToggle()}>
                       {doc.archived_at ? <><ArchiveRestore size={14}/> Restore document</> : <><Archive size={14}/> Archive document</>}
                     </button>
-                    <label>Permanent deletion reason
-                      <input value={deleteReason} onChange={e => setDeleteReason(e.target.value)} placeholder="Required to permanently delete"/>
-                    </label>
-                    <button className="danger-button compact-btn" disabled={busy} onClick={() => void handlePermanentDelete()}>
-                      <Trash2 size={14}/> Permanently delete
-                    </button>
+                    {isAdmin && (
+                      <>
+                        <label>Permanent deletion reason
+                          <input value={deleteReason} onChange={e => setDeleteReason(e.target.value)} placeholder="Required to permanently delete"/>
+                        </label>
+                        <button className="danger-button compact-btn" disabled={busy} onClick={() => void handlePermanentDelete()}>
+                          <Trash2 size={14}/> Permanently delete
+                        </button>
+                      </>
+                    )}
                   </div>
                 </div>
               )}

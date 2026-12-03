@@ -156,6 +156,7 @@ export default function DocumentsView({
 }: DocumentsViewProps) {
   const student = user.role === 'STUDENT'
   const isAdmin = user.role === 'ADMIN'
+  const canUpload = ['ADMIN', 'STAFF', 'FACULTY'].includes(user.role)
 
   const [query, setQuery] = useState('')
   const [group, setGroup] = useState(initialGroup || 'All groups')
@@ -368,7 +369,7 @@ export default function DocumentsView({
           <h1>Documents</h1>
           <p>Full-text OCR, metadata, date range, and hybrid semantic search scoped to your RBAC permissions.</p>
         </div>
-        {isAdmin && onOpenUpload && (
+        {canUpload && onOpenUpload && (
           <button className="primary-button" onClick={onOpenUpload}><Plus size={18}/> Upload documents</button>
         )}
       </div>
@@ -460,7 +461,7 @@ export default function DocumentsView({
             <label>Date to
               <input placeholder="YYYY-MM-DD or Aug 2025" value={dateTo} onChange={e => { setDateTo(e.target.value); setOffset(0) }}/>
             </label>
-            {isAdmin && (
+            {!student && (
               <label>Student roll
                 <input placeholder="e.g. 22BTCS088" value={roll} onChange={e => { setRoll(e.target.value); setOffset(0) }}/>
               </label>
@@ -471,7 +472,7 @@ export default function DocumentsView({
             <label>Filename
               <input placeholder="e.g. grant.pdf" value={filename} onChange={e => { setFilename(e.target.value); setOffset(0) }}/>
             </label>
-            {isAdmin && (
+            {!student && (
               <>
                 <label>Min amount
                   <input type="number" step="any" placeholder="0" value={amountMin} onChange={e => { setAmountMin(e.target.value); setOffset(0) }}/>

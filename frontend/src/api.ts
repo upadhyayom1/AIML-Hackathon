@@ -1,6 +1,6 @@
 export const API_BASE = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/$/, '')
 
-export type UserRole = 'ADMIN' | 'STUDENT'
+export type UserRole = 'ADMIN' | 'FACULTY' | 'STAFF' | 'VIEWER' | 'STUDENT'
 
 export type AuthUser = {
   id: string

@@ -90,7 +90,7 @@ export default function AuthPage({ onAuthenticated }: AuthPageProps) {
             </div>
           </div>
           <h1>Role-based access to your department archive.</h1>
-          <p>Sign in with your Student or Department (Admin) credentials, or register a new Student account. CampusVault verifies your RBAC role and opens the right portal automatically.</p>
+          <p>Sign in with your Admin, Faculty, Staff, Viewer, or Student credentials, or register a new Student account. CampusVault verifies your RBAC role and opens the right portal automatically.</p>
           <div className="auth-portals">
             <div className="auth-portal-info">
               <span className="auth-portal-icon student"><GraduationCap size={18} /></span>
@@ -102,8 +102,8 @@ export default function AuthPage({ onAuthenticated }: AuthPageProps) {
             <div className="auth-portal-info">
               <span className="auth-portal-icon"><Building2 size={18} /></span>
               <div>
-                <strong>Department Portal (Admin)</strong>
-                <small>Department administrators sign in here to access upload intake, review queues, archive search, and knowledge graph.</small>
+                <strong>Department Portal (Admin · Faculty · Staff · Viewer)</strong>
+                <small>Department accounts sign in here with role-scoped access to upload intake, review queues, audit logs, and archive search.</small>
               </div>
             </div>
           </div>
@@ -147,7 +147,7 @@ export default function AuthPage({ onAuthenticated }: AuthPageProps) {
                 id="auth-username"
                 type="text"
                 autoComplete="username"
-                placeholder={mode === 'login' ? 'Student or admin username' : 'Choose a username'}
+                placeholder={mode === 'login' ? 'Admin, faculty, staff, viewer, or student username' : 'Choose a username'}
                 value={username}
                 onChange={e => setUsername(e.target.value)}
               />
