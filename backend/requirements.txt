@@ -10,3 +10,16 @@ argon2-cffi==23.1.0
 python-multipart==0.0.20
 pytest==8.3.4
 httpx==0.28.1
+
+# --- Document Intelligence Engine (OCR, NLP, Local Embeddings, Entity Linking) ---
+pymupdf>=1.24.0,<2.3.0
+opencv-python-headless>=4.9.0
+numpy>=1.26.0
+pillow>=10.3.0
+pytesseract>=0.3.10
+torch>=2.2.0
+sentence-transformers>=2.7.0
+spacy>=3.7.0
+rapidfuzz>=3.6.0
+dateparser>=1.2.0
+
