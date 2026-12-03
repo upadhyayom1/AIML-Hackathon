@@ -8,6 +8,8 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-campusvault}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-campusvault_dev_pw}
       POSTGRES_DB: ${POSTGRES_DB:-campusvault}
+    ports:
+      - "127.0.0.1:5432:5432"
     volumes:
       - campusvault_pgdata:/var/lib/postgresql/data
       - ./backend/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
