@@ -1,3 +1,8 @@
 node_modules
 dist
 .DS_Store
+
+# Environment files (keep templates only)
+.env
+.env.*
+!.env.example
