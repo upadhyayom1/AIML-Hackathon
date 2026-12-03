@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ChevronRight, CloudUpload, FileImage, FileText, LockKeyhole, RotateCcw, ShieldCheck, Sparkles, X } from 'lucide-react'
+import { ChevronRight, CloudUpload, FileImage, FileText, RotateCcw, Sparkles, X } from 'lucide-react'
 import { api, ApiError } from './api'
 
 type Stage = 'staged' | 'intake' | 'uploading' | 'processing' | 'completed' | 'failed'
@@ -181,7 +181,7 @@ export default function UploadLab({ token, onNotice, onBrowseArchive, onOpenDocu
 
   return <>
     <div className="page-heading compact">
-      <div><div className="eyebrow">DOCUMENT PROCESSING</div><h1>Upload lab</h1><p>Bring documents in. Follow each file from intake through scanning, categorization, and indexing.</p></div>
+      <div><div className="eyebrow">DOCUMENT PROCESSING</div><h1>Upload lab</h1><p>Upload and track documents through automated extraction, categorization, and archive indexing.</p></div>
     </div>
     <div className="upload-layout">
       <section className="panel upload-left">
@@ -237,7 +237,6 @@ export default function UploadLab({ token, onNotice, onBrowseArchive, onOpenDocu
           <div className="branch-lines"><span/><span/><span/></div>
           <div className="destination-grid"><div><span className="destination-symbol rose">F</span><strong>Faculty</strong><small>Verified results</small></div><div><span className="destination-symbol olive">D</span><strong>Department</strong><small>Verified results</small></div><div><span className="destination-symbol blue">S</span><strong>Students</strong><small>Verified results</small></div></div>
         </div>
-        <div className="flow-foot"><LockKeyhole size={16}/><span>Files are routed automatically once text extraction and categorization complete.</span></div>
       </section>
       <section className="panel upload-right">
         <div className="section-title"><div><h2>Batch status</h2><p>Current upload progress.</p></div></div>
@@ -247,7 +246,6 @@ export default function UploadLab({ token, onNotice, onBrowseArchive, onOpenDocu
           <StatusRow label="Completed" count={completedCount} tone="green"/>
           <StatusRow label="Action required" count={failedCount} tone="amber"/>
         </div>
-        <div className="inspector-note"><span><ShieldCheck size={19}/></span><strong>Automatic processing</strong><p>Uploaded files are scanned, categorized, and queued for review if any details need verification.</p></div>
         <button className="text-button inspector-link" onClick={onBrowseArchive}>Browse archive <ChevronRight size={16}/></button>
       </section>
     </div>
