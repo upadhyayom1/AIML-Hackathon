@@ -432,12 +432,15 @@ export const api = {
       group?: string
       date_from?: string
       date_to?: string
+      amount_min?: string
+      amount_max?: string
       roll?: string
       filename?: string
       reference_number?: string
       status?: string
       semantic?: boolean
       sort?: string
+      include_archived?: boolean
       limit?: number
       offset?: number
     } = {},

@@ -208,6 +208,27 @@ class SearchResponse(BaseModel):
     semantic_message: str | None = None
 
 
+def _build_prefix_tsquery(q_clean: str) -> str | None:
+    tokens = re.findall(r"[A-Za-z0-9]{2,}", q_clean)
+    if not tokens:
+        return None
+    return " & ".join(f"{tok}:*" for tok in tokens[:10])
+
+
+def _extract_excerpt(text: str, needle: str, radius: int = 90) -> str:
+    idx = text.lower().find(needle.lower())
+    if idx < 0:
+        return text[: radius * 2]
+    start = max(0, idx - radius)
+    end = min(len(text), idx + len(needle) + radius)
+    prefix = "..." if start > 0 else ""
+    suffix = "..." if end < len(text) else ""
+    matched = text[idx : idx + len(needle)]
+    before = text[start:idx]
+    after = text[idx + len(needle) : end]
+    return f"{prefix}{before}[[MATCH]]{matched}[[/MATCH]]{after}{suffix}"
+
+
 def _execute_search(
     db: Session,
     user: User,
@@ -227,9 +248,11 @@ def _execute_search(
     sort: str,
     limit: int,
     offset: int,
+    include_archived: bool = False,
 ) -> SearchResponse:
+    allow_archived = include_archived and user.role == "ADMIN"
     base_filters: list[sa.ColumnElement[bool]] = [
-        visible_documents(user, include_archived=False),
+        visible_documents(user, include_archived=allow_archived),
         Document.active_version_id.is_not(None),
     ]
 
@@ -337,13 +360,29 @@ def _execute_search(
             semantic_status=semantic_status,
         )
 
-    # Lexical search: PostgreSQL FTS over authorized active pages + metadata/filename matching
+    # Lexical search: PostgreSQL FTS over authorized active pages + prefix/substring fallback
     tsq = sa.func.websearch_to_tsquery("simple", q_clean)
-    rank_expr = sa.func.ts_rank_cd(DocumentPage.search_vector, tsq)
+    prefix_expr = _build_prefix_tsquery(q_clean)
+    if prefix_expr is not None:
+        prefix_tsq = sa.func.to_tsquery("simple", prefix_expr)
+        combined_tsq = sa.or_(DocumentPage.search_vector.op("@@")(tsq), DocumentPage.search_vector.op("@@")(prefix_tsq))
+        rank_expr = sa.func.greatest(
+            sa.func.ts_rank_cd(DocumentPage.search_vector, tsq),
+            sa.func.ts_rank_cd(DocumentPage.search_vector, prefix_tsq) * 0.85,
+        )
+        headline_tsq = sa.case(
+            (DocumentPage.search_vector.op("@@")(tsq), tsq),
+            else_=prefix_tsq,
+        )
+    else:
+        combined_tsq = DocumentPage.search_vector.op("@@")(tsq)
+        rank_expr = sa.func.ts_rank_cd(DocumentPage.search_vector, tsq)
+        headline_tsq = tsq
+
     headline_expr = sa.func.ts_headline(
         "simple",
         DocumentPage.text,
-        tsq,
+        headline_tsq,
         "StartSel=[[MATCH]], StopSel=[[/MATCH]], MaxWords=35, MinWords=10, ShortWord=3",
     )
 
@@ -356,7 +395,7 @@ def _execute_search(
         )
         .where(
             DocumentPage.version_id.in_(authorized_version_ids),
-            DocumentPage.search_vector.op("@@")(tsq),
+            combined_tsq,
         )
         .order_by(rank_expr.desc(), DocumentPage.page_number.asc())
     ).all()
@@ -370,9 +409,26 @@ def _execute_search(
         if did not in lex_best or score_val > lex_best[did][0]:
             lex_best[did] = (score_val, int(row.page_number), _safe_snippet(row.headline))
 
+    # Substring fallback on OCR page text when query didn't match tokenized FTS
+    like_pat = f"%{q_clean}%"
+    if len(q_clean) >= 2:
+        substr_rows = db.execute(
+            sa.select(DocumentPage.version_id, DocumentPage.page_number, DocumentPage.text)
+            .where(
+                DocumentPage.version_id.in_(authorized_version_ids),
+                DocumentPage.text.ilike(like_pat),
+            )
+            .order_by(DocumentPage.page_number.asc())
+            .limit(100)
+        ).all()
+        for row in substr_rows:
+            did = version_to_doc.get(row.version_id)
+            if did is None or did in lex_best:
+                continue
+            lex_best[did] = (0.25, int(row.page_number), _safe_snippet(_extract_excerpt(row.text or "", q_clean)))
+
     # Metadata / filename / title / flexible-date matching over authorized candidates
     q_date_range = parse_flexible_date(q_clean)
-    like_pat = f"%{q_clean}%"
     meta_match_ids = db.scalars(
         sa.select(Document.id)
         .join(DocumentVersion, DocumentVersion.id == Document.active_version_id)
@@ -432,6 +488,8 @@ def _execute_search(
                 if did is None:
                     continue
                 sim = max(0.0, 1.0 - float(row.dist))
+                if sim < 0.18:
+                    continue
                 if did not in sem_best or sim > sem_best[did][0]:
                     excerpt = (row.text or "")[:220]
                     sem_best[did] = (sim, int(row.page_number), _safe_snippet(excerpt))
@@ -525,6 +583,7 @@ def search_documents(
     status: str | None = Query(default=None),
     semantic: bool = Query(default=False),
     sort: str = Query(default="relevance"),
+    include_archived: bool = Query(default=False),
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
     current_user: User = Depends(get_current_user),
@@ -548,6 +607,7 @@ def search_documents(
         sort=sort,
         limit=limit,
         offset=offset,
+        include_archived=include_archived,
     )
 
 
@@ -566,6 +626,7 @@ def export_search_csv(
     status: str | None = Query(default=None),
     semantic: bool = Query(default=False),
     sort: str = Query(default="relevance"),
+    include_archived: bool = Query(default=False),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> StreamingResponse:
@@ -587,6 +648,7 @@ def export_search_csv(
         sort=sort,
         limit=5000,
         offset=0,
+        include_archived=include_archived,
     )
 
     def _generate_csv():
