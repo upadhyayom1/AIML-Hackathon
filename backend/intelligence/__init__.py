@@ -143,6 +143,7 @@ CATEGORY_RULES: dict[str, dict[str, Any]] = {
             "A scholarly journal or conference publication with authors, DOI, citations, and technical evaluation.",
             "A scientific manuscript presenting research findings, related work, and grant acknowledgments.",
             "Title, Authors, DOI, Keywords, Abstract, Introduction, Methodology, Experimental Results, Conclusion, References.",
+            "Journal article Volume Issue Abstract Method and results Conclusion.",
         ],
     },
     "PATENT": {
@@ -303,6 +304,7 @@ CATEGORY_RULES: dict[str, dict[str, Any]] = {
             "An official university circular, office order, or departmental notice issued by administration.",
             "A formal administrative notification addressed to faculty, staff, or students from the department office.",
             "An institutional memorandum announcing schedules, policies, or academic instructions.",
+            "Official correspondence Letter reference Recipient Subject Body approval request.",
         ],
     },
     "INTERNSHIP": {
@@ -1020,11 +1022,13 @@ def classify(pages: list[dict[str, Any]]) -> dict[str, Any]:
         chosen_cat = "UNKNOWN"
     else:
         chosen_cat = top_cat
-        if top_score < 0.80:
+        pos_rule = rule_positive_totals.get(chosen_cat, 0.0)
+        strong_decisive = top_score >= 0.60 and margin >= 0.30 and pos_rule >= 14.0
+        if top_score < 0.80 and not strong_decisive:
             review_reasons.append("LOW_CLASSIFICATION_SCORE")
         if margin < 0.15:
             review_reasons.append("LOW_CLASSIFICATION_MARGIN")
-        if rule_positive_totals.get(chosen_cat, 0.0) < 6.0:
+        if pos_rule < 6.0:
             review_reasons.append("INSUFFICIENT_CLASSIFICATION_EVIDENCE")
 
     if any_ocr_failed:
@@ -2504,7 +2508,10 @@ def assemble_result(
     sensitivity = sensitivity_info["sensitivity"]
 
     if group == "STUDENT" or category in ("INTERNSHIP", "SCHOLARSHIP", "BT_PROJECT"):
-        _add_reason("STUDENT_OWNER_CONFIRMATION")
+        roll_ev = field_evidence.get("student_roll") or {}
+        roll_conf = float(roll_ev.get("confidence", 0.0)) if metadata.get("student_roll") else 0.0
+        if not metadata.get("student_roll") or roll_conf < 0.85 or "CONFLICTING_STUDENT_ROLL" in reasons:
+            _add_reason("STUDENT_OWNER_CONFIRMATION")
 
     # Never allow READY if sensitivity is unknown/confidential, category is unknown,
     # or any review reason exists.
