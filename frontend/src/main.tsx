@@ -1,16 +1,17 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { Archive, Check, ChevronRight, CircleHelp, CloudUpload, FileImage, FileSearch, FileText, FolderClosed, LayoutDashboard, Link2, LogOut, Menu, MoreHorizontal, Plus, Settings2, ShieldCheck, Sparkles, X } from 'lucide-react'
+import { Activity, Archive, Check, ChevronRight, CircleHelp, CloudUpload, FileImage, FileSearch, FileText, FolderClosed, LayoutDashboard, Link2, LogOut, Menu, MoreHorizontal, Plus, Settings2, ShieldCheck, Sparkles, X } from 'lucide-react'
 import './style.css'
 import { api, ApiError, type AuthUser, type DocumentOut, type HealthResponse } from './api'
 import AdminPanel from './AdminPanel'
+import AuditView from './AuditView'
 import AuthPage from './AuthPage'
 import DocumentDrawer from './DocumentDrawer'
 import DocumentsView from './DocumentsView'
 import KnowledgeGraph from './KnowledgeGraph'
 import UploadLab from './UploadLab'
 
-type View = 'Overview' | 'Upload lab' | 'Documents' | 'Needs review' | 'Related records' | 'Settings'
+type View = 'Overview' | 'Upload lab' | 'Documents' | 'Needs review' | 'Related records' | 'Audit log' | 'Settings'
 type TableRow = {
   id: string
   name: string
@@ -38,6 +39,7 @@ const NAV: { label: View; icon: React.ComponentType<{ size?: number; strokeWidth
   { label: 'Documents', icon: FolderClosed },
   { label: 'Needs review', icon: FileSearch },
   { label: 'Related records', icon: Link2 },
+  { label: 'Audit log', icon: Activity },
 ]
 
 function initialsOf(name: string) {
@@ -170,6 +172,7 @@ function App() {
   const canUpload = isAdmin
   const canReview = isAdmin
   const canViewGraph = isAdmin
+  const canViewAudit = isAdmin
 
   const allowedViews = useMemo<View[]>(() => {
     if (!user) return ['Overview']
@@ -178,9 +181,10 @@ function App() {
     views.push('Documents')
     if (canReview) views.push('Needs review')
     if (canViewGraph) views.push('Related records')
+    if (canViewAudit) views.push('Audit log')
     views.push('Settings')
     return views
-  }, [user, canUpload, canReview, canViewGraph])
+  }, [user, canUpload, canReview, canViewGraph, canViewAudit])
 
   const allDocRows = useMemo(
     () => (user ? docs.map(d => docToRow(d, user.display_name)) : []),
@@ -455,12 +459,19 @@ function App() {
           />
         )}
 
+        {view === 'Audit log' && canViewAudit && (
+          <AuditView
+            token={token}
+            onOpenDocumentId={id => setSelectedDocId(id)}
+            onNotice={setNotice}
+          />
+        )}
+
         {view === 'Settings' && (
           <AdminPanel
             token={token}
             user={user}
             onSignOut={signOut}
-            onOpenDocumentId={id => setSelectedDocId(id)}
             onNotice={setNotice}
           />
         )}
