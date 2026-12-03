@@ -48,6 +48,9 @@ type DocumentDrawerProps = {
   user: AuthUser
   docId: string
   includeArchived?: boolean
+  initialTab?: Tab
+  initialPage?: number
+  highlightExcerpt?: string
   onClose: () => void
   onSelectDocId: (docId: string) => void
   onChanged: () => void
@@ -59,6 +62,9 @@ export default function DocumentDrawer({
   user,
   docId,
   includeArchived = false,
+  initialTab = 'overview',
+  initialPage = 1,
+  highlightExcerpt,
   onClose,
   onSelectDocId,
   onChanged,
@@ -66,7 +72,7 @@ export default function DocumentDrawer({
 }: DocumentDrawerProps) {
   const isAdmin = user.role === 'ADMIN'
   const canApproveStudent = user.role === 'ADMIN' || user.role === 'STAFF'
-  const [tab, setTab] = useState<Tab>('overview')
+  const [tab, setTab] = useState<Tab>(initialTab)
   const [doc, setDoc] = useState<DocumentOut | null>(null)
   const canEdit = Boolean(
     doc && (
@@ -80,7 +86,7 @@ export default function DocumentDrawer({
   const [busy, setBusy] = useState(false)
 
   // Page viewer state
-  const [pageNumber, setPageNumber] = useState(1)
+  const [pageNumber, setPageNumber] = useState(Math.max(1, initialPage))
   const [pageData, setPageData] = useState<PageOut | null>(null)
   const [pageError, setPageError] = useState('')
   const [pageLoading, setPageLoading] = useState(false)
@@ -139,7 +145,8 @@ export default function DocumentDrawer({
       syncForms(detail)
       setVersions(vers)
       setRelated(rels)
-      setPageNumber(1)
+      setPageNumber(Math.max(1, initialPage))
+      setTab(initialTab)
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Failed to load document details.')
     } finally {

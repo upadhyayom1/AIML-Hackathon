@@ -462,4 +462,54 @@ export const api = {
 
   getRelatedDocuments: (token: string, docId: string, limit = 20) =>
     requestJson<RelatedDocumentOut[]>(`/documents/${encodeURIComponent(docId)}/related${buildQuery({ limit })}`, { token }),
+
+  queryAssistant: (
+    token: string,
+    payload: {
+      question: string
+      document_ids: string[]
+      include_connected_documents?: boolean
+      history?: { role: 'user' | 'assistant'; content: string }[]
+    },
+  ) =>
+    requestJson<AssistantQueryResponse>('/assistant/query', {
+      method: 'POST',
+      token,
+      body: payload,
+    }),
+}
+
+export type AssistantCitation = {
+  document_id: string
+  filename: string
+  title: string
+  page_number: number
+  excerpt: string
+  source_type: 'ocr' | 'metadata' | 'graph' | string
+  relationship_status?: string | null
+}
+
+export type AssistantToolStep = {
+  tool: string
+  summary: string
+  result_count: number
+}
+
+export type AssistantDocumentRef = {
+  id: string
+  title: string
+  filename: string
+  category: string
+  group: string
+  source: 'selected' | 'graph_connected' | string
+}
+
+export type AssistantQueryResponse = {
+  answer: string
+  intent: string
+  insufficient_evidence: boolean
+  citations: AssistantCitation[]
+  tool_trace: AssistantToolStep[]
+  scoped_documents: AssistantDocumentRef[]
+  provider: string
 }
