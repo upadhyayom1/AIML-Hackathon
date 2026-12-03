@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { ArrowRight, ChevronRight, FileText, Focus, Minus, Plus, RefreshCw, Search, Sparkles, UserRound, Workflow, X } from 'lucide-react'
+import { ArrowRight, ChevronRight, FileText, Focus, Minus, Plus, RefreshCw, Sparkles, UserRound, Workflow } from 'lucide-react'
 import { api, ApiError, type GraphEdgeOut, type GraphNodeOut } from './api'
 import './knowledge-graph.css'
 
@@ -291,8 +291,6 @@ export default function KnowledgeGraph({
   const [hoveredEdgeId, setHoveredEdgeId] = useState<string | null>(null)
   const [draggingId, setDraggingId] = useState<string | null>(null)
   const [isTidying, setIsTidying] = useState(false)
-  const [search, setSearch] = useState('')
-  const [filter, setFilter] = useState<Kind | 'all'>('all')
   const [zoom, setZoom] = useState(1)
   const [reloadTick, setReloadTick] = useState(0)
   const [scrollTick, setScrollTick] = useState(0)
@@ -390,15 +388,6 @@ export default function KnowledgeGraph({
     }
     return ids
   }, [hoveredNodeEdges, hoveredId])
-
-  const matchIds = useMemo(
-    () => new Set(
-      nodes
-        .filter(node => node.label.toLowerCase().includes(search.toLowerCase()) || node.type.toLowerCase().includes(search.toLowerCase()))
-        .map(node => node.id),
-    ),
-    [nodes, search],
-  )
 
   // Group edges between the same pair of nodes so multi-edges fan out cleanly
   const edgeGeometries = useMemo(() => {
@@ -577,13 +566,11 @@ export default function KnowledgeGraph({
   const hoverActive = !draggingId && (hoveredId !== null || hoveredEdge !== null)
 
   function nodeClass(node: LayoutNode) {
-    const mutedByFilter = filter !== 'all' && node.kind !== filter
-    const mutedBySearch = !!search.trim() && !matchIds.has(node.id)
     const isHoveredNode = hoveredId === node.id
     const isNeighbor = hoveredNeighborIds.has(node.id)
     const isEdgeEndpoint = hoveredEdge !== null && (hoveredEdge.source === node.id || hoveredEdge.target === node.id)
     const isBright = isHoveredNode || isNeighbor || isEdgeEndpoint
-    const isDimmedByHover = hoverActive && !isBright && !(mutedByFilter || mutedBySearch)
+    const isDimmedByHover = hoverActive && !isBright
 
     return [
       'kg-node',
@@ -593,7 +580,6 @@ export default function KnowledgeGraph({
       isNeighbor ? 'is-neighbor' : '',
       isEdgeEndpoint ? 'is-edge-endpoint' : '',
       draggingId === node.id ? 'is-dragging' : '',
-      mutedByFilter || mutedBySearch ? 'is-muted' : '',
       isDimmedByHover ? 'is-dimmed' : '',
     ].filter(Boolean).join(' ')
   }
@@ -623,20 +609,6 @@ export default function KnowledgeGraph({
     <div className="kg-page">
       <section className="kg-canvas-area" ref={canvasRef} aria-label="Interactive knowledge graph">
         <div className="kg-floating-top">
-          <div className="kg-toolbar">
-            <div className="kg-search">
-              <Search size={17} />
-              <input aria-label="Search graph" placeholder="Search entities or types..." value={search} onChange={event => setSearch(event.target.value)} />
-              {search && <button aria-label="Clear graph search" onClick={() => setSearch('')}><X size={15} /></button>}
-            </div>
-            <div className="kg-filters" aria-label="Filter graph nodes">
-              {(['all', 'document', 'person', 'project'] as const).map(value => (
-                <button key={value} className={filter === value ? 'active' : ''} onClick={() => setFilter(value)}>
-                  {value === 'all' ? 'All' : value === 'person' ? 'People' : value === 'document' ? 'Artifacts' : 'Entities'}
-                </button>
-              ))}
-            </div>
-          </div>
           <div className="kg-canvas-controls">
             <button
               type="button"
@@ -655,14 +627,12 @@ export default function KnowledgeGraph({
             <button aria-label="Zoom in" disabled={zoom >= 1.6} onClick={() => setZoom(z => Math.min(1.6, +(z + .1).toFixed(1)))}><Plus size={16} /></button>
             <button
               aria-label="Reset graph view"
-              title="Reset zoom, filters, and layout"
+              title="Reset zoom and layout"
               onClick={() => {
                 setZoom(1)
                 setSelectedId(nodes[0]?.id ?? null)
                 setHoveredId(null)
                 setHoveredEdgeId(null)
-                setFilter('all')
-                setSearch('')
                 setPositions(computeTidyLayout(rawNodes, edges))
               }}
             >
