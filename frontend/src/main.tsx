@@ -1,11 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { Archive, ArrowDownToLine, Check, ChevronDown, ChevronRight, CircleHelp, CloudUpload, FileImage, FileSearch, FileText, FolderClosed, LayoutDashboard, Link2, LogOut, Menu, MoreHorizontal, Plus, Search, Settings2, ShieldCheck, SlidersHorizontal, Sparkles, X } from 'lucide-react'
+import { Archive, Check, ChevronRight, CircleHelp, CloudUpload, FileImage, FileSearch, FileText, FolderClosed, LayoutDashboard, Link2, LogOut, Menu, MoreHorizontal, Plus, Settings2, ShieldCheck, Sparkles, X } from 'lucide-react'
 import './style.css'
-import { api, ApiError, triggerBlobDownload, type AuthUser, type DocumentOut, type HealthResponse, type SearchResultItem } from './api'
+import { api, ApiError, type AuthUser, type DocumentOut, type HealthResponse } from './api'
 import AdminPanel from './AdminPanel'
 import AuthPage from './AuthPage'
 import DocumentDrawer from './DocumentDrawer'
+import DocumentsView from './DocumentsView'
 import KnowledgeGraph from './KnowledgeGraph'
 import UploadLab from './UploadLab'
 
@@ -19,7 +20,6 @@ type TableRow = {
   type: string
   owner: string
   status: string
-  snippet?: string | null
   archived?: boolean
 }
 
@@ -52,14 +52,6 @@ function formatGroup(group: string) {
   if (group === 'DEPARTMENT') return 'Department'
   if (group === 'STUDENT') return 'Students'
   return 'Needs review'
-}
-
-function toBackendGroup(label: string): string | undefined {
-  if (label === 'Faculty') return 'FACULTY'
-  if (label === 'Department') return 'DEPARTMENT'
-  if (label === 'Students') return 'STUDENT'
-  if (label === 'Needs review') return 'UNKNOWN'
-  return undefined
 }
 
 function formatStatus(status: string) {
@@ -97,25 +89,6 @@ function docToRow(doc: DocumentOut, fallbackOwner: string): TableRow {
   }
 }
 
-function searchItemToRow(item: SearchResultItem): TableRow {
-  const filename = item.original_filename || item.title || 'Untitled document'
-  const extMatch = /\.([a-z0-9]+)$/i.exec(filename)
-  const ext = extMatch ? extMatch[1].toUpperCase() : 'PDF'
-  const rawDate = item.document_date || item.created_at
-  const formattedDate = rawDate ? new Date(rawDate).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '—'
-  return {
-    id: item.document_id,
-    name: filename,
-    category: formatCategory(item.category || 'UNKNOWN'),
-    group: item.status === 'NEEDS_REVIEW' ? 'Needs review' : formatGroup(item.group || 'UNKNOWN'),
-    date: formattedDate,
-    type: ext,
-    owner: item.student_roll || item.reference_number || 'Department archive',
-    status: formatStatus(item.status || 'PROCESSING'),
-    snippet: item.snippet,
-  }
-}
-
 function App() {
   const [token, setToken] = useState<string>(() => window.localStorage.getItem(TOKEN_KEY) || '')
   const [user, setUser] = useState<AuthUser | null>(null)
@@ -126,15 +99,10 @@ function App() {
   const [profileMenuOpen, setProfileMenuOpen] = useState(false)
   const profileMenuRef = useRef<HTMLDivElement>(null)
 
-  const [query, setQuery] = useState('')
   const [group, setGroup] = useState('All groups')
-  const [semantic, setSemantic] = useState(false)
-  const [includeArchived, setIncludeArchived] = useState(false)
-  const [semanticNote, setSemanticNote] = useState('')
 
   const [docs, setDocs] = useState<DocumentOut[]>([])
   const [docsTotal, setDocsTotal] = useState(0)
-  const [searchRows, setSearchRows] = useState<TableRow[] | null>(null)
   const [reviewDocs, setReviewDocs] = useState<DocumentOut[]>([])
   const [health, setHealth] = useState<HealthResponse | null>(null)
   const [dataTick, setDataTick] = useState(0)
@@ -176,7 +144,7 @@ function App() {
 
     api.health().then(h => { if (!cancelled) setHealth(h) }).catch(() => {})
 
-    api.listDocuments(token, { include_archived: user.role === 'ADMIN' && includeArchived, limit: 100 })
+    api.listDocuments(token, { limit: 100 })
       .then(res => {
         if (cancelled) return
         setDocs(res.items)
@@ -195,45 +163,7 @@ function App() {
     }
 
     return () => { cancelled = true }
-  }, [token, user, includeArchived, dataTick, view])
-
-  useEffect(() => {
-    if (!token || !user || view !== 'Documents') return
-    const trimmed = query.trim()
-    if (!trimmed && !semantic && !includeArchived) {
-      setSearchRows(null)
-      setSemanticNote('')
-    }
-    if (!trimmed) {
-      setSearchRows(null)
-      setSemanticNote('')
-      return
-    }
-
-    let cancelled = false
-    const timer = window.setTimeout(() => {
-      api.search(token, {
-        q: trimmed,
-        group: group !== 'Needs review' ? toBackendGroup(group) : undefined,
-        status: group === 'Needs review' ? 'NEEDS_REVIEW' : undefined,
-        semantic,
-        limit: 100,
-      })
-        .then(res => {
-          if (cancelled) return
-          setSearchRows(res.items.map(searchItemToRow))
-          setSemanticNote(res.semantic_fallback && res.semantic_message ? res.semantic_message : '')
-        })
-        .catch(err => {
-          if (!cancelled && err instanceof ApiError) setNotice(err.message)
-        })
-    }, 220)
-
-    return () => {
-      cancelled = true
-      window.clearTimeout(timer)
-    }
-  }, [token, user, view, query, group, semantic, dataTick])
+  }, [token, user, dataTick, view])
 
   const student = user?.role === 'STUDENT'
   const isAdmin = user?.role === 'ADMIN'
@@ -256,12 +186,6 @@ function App() {
     () => (user ? docs.map(d => docToRow(d, user.display_name)) : []),
     [docs, user],
   )
-
-  const displayedDocRows = useMemo(() => {
-    if (searchRows !== null) return searchRows
-    if (group === 'All groups') return allDocRows
-    return allDocRows.filter(r => r.group === group)
-  }, [searchRows, allDocRows, group])
 
   const reviewRows = useMemo(
     () => (user ? reviewDocs.map(d => docToRow(d, user.display_name)) : []),
@@ -320,7 +244,6 @@ function App() {
     setUser(null)
     setDocs([])
     setReviewDocs([])
-    setSearchRows(null)
     setProfileMenuOpen(false)
     setMenuOpen(false)
     setSelectedDocId(null)
@@ -336,22 +259,7 @@ function App() {
     setMenuOpen(false)
     setProfileMenuOpen(false)
     setSelectedDocId(null)
-    if (next !== 'Documents') { setQuery(''); setGroup('All groups') }
-  }
-
-  async function handleExportCsv() {
-    if (!token) return
-    try {
-      const { blob, filename } = await api.exportSearchCsv(token, {
-        q: query.trim() || undefined,
-        group: group !== 'Needs review' ? toBackendGroup(group) : undefined,
-        status: group === 'Needs review' ? 'NEEDS_REVIEW' : undefined,
-        semantic: semantic || undefined,
-      })
-      triggerBlobDownload(blob, filename || 'campusvault-search.csv')
-    } catch (err) {
-      setNotice(err instanceof ApiError ? err.message : 'Export failed.')
-    }
+    if (next !== 'Documents') { setGroup('All groups') }
   }
 
   if (authLoading) {
@@ -508,24 +416,17 @@ function App() {
           />
         )}
 
-        {view === 'Documents' && <>
-          <div className="page-heading compact"><div><div className="eyebrow">DOCUMENT ARCHIVE</div><h1>Documents</h1><p>Search, filter, inspect, and export records.</p></div>{canUpload && <button className="primary-button" onClick={() => navigate('Upload lab')}><Plus size={18}/> Upload documents</button>}</div>
-          <section className="panel documents-panel">
-            <div className="documents-toolbar">
-              <div className="search-box"><Search size={19}/><input aria-label="Search documents" placeholder="Search full text, dates, roll numbers..." value={query} onChange={e => setQuery(e.target.value)}/>{query && <button aria-label="Clear search" onClick={() => setQuery('')}><X size={16}/></button>}</div>
-              <div className="toolbar-right">
-                <label className="checkbox-inline"><input type="checkbox" checked={semantic} onChange={e => setSemantic(e.target.checked)}/><span>Semantic</span></label>
-                {isAdmin && <label className="checkbox-inline"><input type="checkbox" checked={includeArchived} onChange={e => setIncludeArchived(e.target.checked)}/><span>Archived</span></label>}
-                <label className="select-wrap"><SlidersHorizontal size={17}/><select aria-label="Filter group" value={group} onChange={e => setGroup(e.target.value)}><option>All groups</option>{(student ? ['Students'] : ['Faculty', 'Department', 'Students', 'Needs review']).map(g => <option key={g}>{g}</option>)}</select><ChevronDown size={15}/></label>
-                <button className="secondary-button export-button" onClick={() => void handleExportCsv()}><ArrowDownToLine size={17}/> Export CSV</button>
-              </div>
-            </div>
-            {semanticNote && <div className="preview-note" style={{ marginTop: 14, marginBottom: 0 }}><Sparkles size={16}/><span>{semanticNote}</span></div>}
-            <div className="table-heading"><strong>{displayedDocRows.length} documents</strong><span>{searchRows !== null ? 'Backend search (/api/search)' : `Archive (/api/documents) · ${user.role}`}</span></div>
-            <DocumentTable items={displayedDocRows} onOpen={row => setSelectedDocId(row.id)}/>
-            {!displayedDocRows.length && <div className="empty-results"><FileSearch size={28}/><strong>No matching documents</strong><p>Try another keyword or group.</p></div>}
-          </section>
-        </>}
+        {view === 'Documents' && (
+          <DocumentsView
+            token={token}
+            user={user}
+            initialGroup={group}
+            dataTick={dataTick}
+            onOpenUpload={canUpload ? () => navigate('Upload lab') : undefined}
+            onSelectDocId={id => setSelectedDocId(id)}
+            onNotice={setNotice}
+          />
+        )}
 
         {view === 'Needs review' && canReview && <>
           <div className="page-heading compact">
@@ -571,7 +472,7 @@ function App() {
         token={token}
         user={user}
         docId={selectedDocId}
-        includeArchived={includeArchived}
+        includeArchived={isAdmin}
         onClose={() => setSelectedDocId(null)}
         onSelectDocId={id => setSelectedDocId(id)}
         onChanged={() => setDataTick(t => t + 1)}
@@ -584,6 +485,6 @@ function App() {
 }
 
 function Metric({ label, value, change, icon, tone }: { label: string; value: string; change: string; icon: React.ReactNode; tone: string }) { return <div className="metric-card"><span className={`metric-icon ${tone}`}>{icon}</span><span className="metric-label">{label}</span><strong className="metric-value">{value}</strong><span className="metric-caption">{change}</span></div> }
-function DocumentTable({ items, onOpen }: { items: TableRow[]; onOpen: (item: TableRow) => void }) { return <div className="table-scroll"><table className="doc-table"><thead><tr><th>DOCUMENT</th><th>CATEGORY</th><th>DATE ADDED</th><th>STATUS</th><th aria-label="Open"/></tr></thead><tbody>{items.map(item => <tr key={item.id} onClick={() => onOpen(item)} tabIndex={0} onKeyDown={e => { if (e.key === 'Enter') onOpen(item) }}><td><span className="table-file-icon">{item.type === 'PNG' || item.type === 'TIFF' ? <FileImage size={19}/> : <FileText size={19}/>}</span><span className="table-filename"><strong>{item.name}{item.archived ? ' (Archived)' : ''}</strong><small>{item.type} · {item.owner}{item.snippet ? ` · ${item.snippet}` : ''}</small></span></td><td><span className="table-category">{item.category}</span></td><td className="table-date">{item.date}</td><td><span className={`table-status ${item.status === 'Classified' ? 'classified' : 'review'}`}><span/>{item.status}</span></td><td><MoreHorizontal size={19}/></td></tr>)}</tbody></table></div> }
+function DocumentTable({ items, onOpen }: { items: TableRow[]; onOpen: (item: TableRow) => void }) { return <div className="table-scroll"><table className="doc-table"><thead><tr><th>DOCUMENT</th><th>CATEGORY</th><th>DATE ADDED</th><th>STATUS</th><th aria-label="Open"/></tr></thead><tbody>{items.map(item => <tr key={item.id} onClick={() => onOpen(item)} tabIndex={0} onKeyDown={e => { if (e.key === 'Enter') onOpen(item) }}><td><span className="table-file-icon">{item.type === 'PNG' || item.type === 'TIFF' ? <FileImage size={19}/> : <FileText size={19}/>}</span><span className="table-filename"><strong>{item.name}{item.archived ? ' (Archived)' : ''}</strong><small>{item.type} · {item.owner}</small></span></td><td><span className="table-category">{item.category}</span></td><td className="table-date">{item.date}</td><td><span className={`table-status ${item.status === 'Classified' ? 'classified' : 'review'}`}><span/>{item.status}</span></td><td><MoreHorizontal size={19}/></td></tr>)}</tbody></table></div> }
 
 createRoot(document.getElementById('root')!).render(<App />)
