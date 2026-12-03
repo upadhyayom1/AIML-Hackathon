@@ -5,7 +5,7 @@ import time
 import uuid
 from collections import defaultdict, deque
 from datetime import datetime, timedelta, timezone
-from typing import Any, Literal
+from typing import Any
 
 import jwt
 import sqlalchemy as sa
@@ -296,8 +296,7 @@ class SignupRequest(BaseModel):
     username: str = Field(min_length=2, max_length=64)
     password: str = Field(min_length=8, max_length=256)
     display_name: str = Field(min_length=1, max_length=128)
-    portal: Literal["STUDENT", "DEPARTMENT"] = "STUDENT"
-    department_role: Literal["STAFF", "FACULTY", "VIEWER"] | None = None
+    portal: str = Field(default="STUDENT", max_length=32)
     roll_number: str | None = Field(default=None, max_length=64)
 
 
@@ -403,14 +402,17 @@ def signup(
     ):
         raise AppError(429, "RATE_LIMITED", "Too many signup attempts. Please try again later.")
 
-    if payload.portal == "STUDENT":
-        role = "STUDENT"
-        norm_roll = normalize_roll(payload.roll_number)
-        if not norm_roll:
-            raise AppError(400, "ROLL_NUMBER_REQUIRED", "Student accounts require a valid roll number")
-    else:
-        role = payload.department_role or "VIEWER"
-        norm_roll = None
+    if payload.portal.strip().upper() != "STUDENT":
+        raise AppError(
+            403,
+            "SIGNUP_STUDENT_ONLY",
+            "Public signup is only available for student accounts. Department and admin accounts are provisioned by an administrator.",
+        )
+
+    role = "STUDENT"
+    norm_roll = normalize_roll(payload.roll_number)
+    if not norm_roll:
+        raise AppError(400, "ROLL_NUMBER_REQUIRED", "Student accounts require a valid roll number")
 
     if db.scalar(sa.select(User.id).where(User.username == norm_user)) is not None:
         raise AppError(409, "USERNAME_EXISTS", "Username already exists")

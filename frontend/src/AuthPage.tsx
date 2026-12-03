@@ -14,24 +14,14 @@ export type AuthUser = {
 }
 
 type AuthMode = 'login' | 'signup'
-type PortalChoice = 'STUDENT' | 'DEPARTMENT'
-type DepartmentRole = 'STAFF' | 'FACULTY' | 'VIEWER'
 
 type AuthPageProps = {
   apiBase: string
   onAuthenticated: (token: string, user: AuthUser) => void
 }
 
-const ROLE_HINTS: Record<DepartmentRole, string> = {
-  STAFF: 'Upload batches, review queued documents, and manage department records.',
-  FACULTY: 'Upload research/patent files and browse faculty & department records.',
-  VIEWER: 'Read-only access to published faculty and department documents.',
-}
-
 export default function AuthPage({ apiBase, onAuthenticated }: AuthPageProps) {
   const [mode, setMode] = useState<AuthMode>('login')
-  const [portal, setPortal] = useState<PortalChoice>('STUDENT')
-  const [departmentRole, setDepartmentRole] = useState<DepartmentRole>('STAFF')
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [displayName, setDisplayName] = useState('')
@@ -65,12 +55,12 @@ export default function AuthPage({ apiBase, onAuthenticated }: AuthPageProps) {
         setError('Please enter your full name.')
         return
       }
-      if (password.length < 8) {
-        setError('Password must be at least 8 characters.')
+      if (!rollNumber.trim()) {
+        setError('Student accounts require a roll number.')
         return
       }
-      if (portal === 'STUDENT' && !rollNumber.trim()) {
-        setError('Student accounts require a roll number.')
+      if (password.length < 8) {
+        setError('Password must be at least 8 characters.')
         return
       }
     }
@@ -84,10 +74,8 @@ export default function AuthPage({ apiBase, onAuthenticated }: AuthPageProps) {
             username: trimmedUser,
             password,
             display_name: displayName.trim(),
-            portal,
-            ...(portal === 'STUDENT'
-              ? { roll_number: rollNumber.trim() }
-              : { department_role: departmentRole }),
+            portal: 'STUDENT',
+            roll_number: rollNumber.trim(),
           }
 
       const response = await fetch(endpoint, {
@@ -124,20 +112,20 @@ export default function AuthPage({ apiBase, onAuthenticated }: AuthPageProps) {
             </div>
           </div>
           <h1>Role-based access to your department archive.</h1>
-          <p>Sign in or create an account. CampusVault verifies your RBAC role with the backend and opens either the Student Portal or the Department Portal.</p>
+          <p>Sign in with your Student, Department, or Admin credentials, or register a new Student account. CampusVault verifies your RBAC role and opens the right portal automatically.</p>
           <div className="auth-portals">
             <div className="auth-portal-info">
               <span className="auth-portal-icon student"><GraduationCap size={18} /></span>
               <div>
                 <strong>Student Portal</strong>
-                <small>Scoped strictly to your own verified roll-number records (internships, scholarships, project reports).</small>
+                <small>Students can sign up or sign in to view records scoped strictly to their verified roll number.</small>
               </div>
             </div>
             <div className="auth-portal-info">
               <span className="auth-portal-icon"><Building2 size={18} /></span>
               <div>
-                <strong>Department Portal</strong>
-                <small>Upload intake, classification review, archive search, and knowledge graph tools based on Staff, Faculty, Viewer, or Admin role.</small>
+                <strong>Department & Admin Portal</strong>
+                <small>Admin, Staff, Faculty, and Viewer accounts sign in here to access upload intake, review queues, and archive search.</small>
               </div>
             </div>
           </div>
@@ -149,39 +137,16 @@ export default function AuthPage({ apiBase, onAuthenticated }: AuthPageProps) {
               Sign in
             </button>
             <button type="button" role="tab" aria-selected={mode === 'signup'} className={mode === 'signup' ? 'active' : ''} onClick={() => switchMode('signup')}>
-              Create account
+              Student sign up
             </button>
           </div>
 
           <form className="auth-form" onSubmit={e => void handleSubmit(e)}>
             {mode === 'signup' && (
               <>
-                <div className="auth-field">
-                  <label>Portal</label>
-                  <div className="auth-portal-picker">
-                    <button
-                      type="button"
-                      className={`auth-portal-option ${portal === 'STUDENT' ? 'selected' : ''}`}
-                      onClick={() => setPortal('STUDENT')}
-                    >
-                      <GraduationCap size={18} />
-                      <span>
-                        <strong>Student</strong>
-                        <small>Personal records</small>
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      className={`auth-portal-option ${portal === 'DEPARTMENT' ? 'selected' : ''}`}
-                      onClick={() => setPortal('DEPARTMENT')}
-                    >
-                      <Building2 size={18} />
-                      <span>
-                        <strong>Department</strong>
-                        <small>Staff, Faculty, Viewer</small>
-                      </span>
-                    </button>
-                  </div>
+                <div className="auth-signup-note">
+                  <GraduationCap size={16} />
+                  <span>Student registration only. Department and admin accounts sign in through <strong>Sign in</strong>.</span>
                 </div>
 
                 <div className="auth-field">
@@ -204,13 +169,13 @@ export default function AuthPage({ apiBase, onAuthenticated }: AuthPageProps) {
                 id="auth-username"
                 type="text"
                 autoComplete="username"
-                placeholder="Enter username"
+                placeholder={mode === 'login' ? 'Student, department, or admin username' : 'Choose a username'}
                 value={username}
                 onChange={e => setUsername(e.target.value)}
               />
             </div>
 
-            {mode === 'signup' && portal === 'STUDENT' && (
+            {mode === 'signup' && (
               <div className="auth-field">
                 <label htmlFor="auth-roll">Roll number</label>
                 <input
@@ -220,22 +185,6 @@ export default function AuthPage({ apiBase, onAuthenticated }: AuthPageProps) {
                   value={rollNumber}
                   onChange={e => setRollNumber(e.target.value)}
                 />
-              </div>
-            )}
-
-            {mode === 'signup' && portal === 'DEPARTMENT' && (
-              <div className="auth-field">
-                <label htmlFor="auth-dept-role">Department role</label>
-                <select
-                  id="auth-dept-role"
-                  value={departmentRole}
-                  onChange={e => setDepartmentRole(e.target.value as DepartmentRole)}
-                >
-                  <option value="STAFF">Staff</option>
-                  <option value="FACULTY">Faculty</option>
-                  <option value="VIEWER">Viewer</option>
-                </select>
-                <span className="auth-hint">{ROLE_HINTS[departmentRole]}</span>
               </div>
             )}
 
@@ -272,7 +221,7 @@ export default function AuthPage({ apiBase, onAuthenticated }: AuthPageProps) {
               <LockKeyhole size={16} />
               {submitting
                 ? (mode === 'login' ? 'Signing in…' : 'Creating account…')
-                : (mode === 'login' ? 'Sign in to workspace' : `Create ${portal === 'STUDENT' ? 'Student' : 'Department'} account`)}
+                : (mode === 'login' ? 'Sign in to workspace' : 'Create Student account')}
             </button>
           </form>
 

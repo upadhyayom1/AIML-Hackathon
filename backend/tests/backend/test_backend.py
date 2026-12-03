@@ -288,45 +288,45 @@ def test_auth_signup_portals_and_rbac_guards(env_setup):
     assert client.get("/api/auth/me", headers=_auth_header(stu_data["access_token"])).status_code == 200
     assert client.get("/api/audit", headers=_auth_header(stu_data["access_token"])).status_code == 403
 
-    # Department signup rejects ADMIN escalation
-    admin_attempt = client.post(
+    # Department / admin signup rejected (student signup only)
+    dept_attempt = client.post(
         "/api/auth/signup",
         json={
             "username": "rogue_admin",
             "password": "StrongPassword!1",
             "display_name": "Rogue Admin",
             "portal": "DEPARTMENT",
-            "department_role": "ADMIN",
         },
     )
-    assert admin_attempt.status_code == 422
+    assert dept_attempt.status_code == 403
+    assert dept_attempt.json()["code"] == "SIGNUP_STUDENT_ONLY"
 
-    # Department signup succeeds with FACULTY/STAFF/VIEWER
-    dept_resp = client.post(
+    admin_attempt = client.post(
         "/api/auth/signup",
         json={
-            "username": "dept_faculty",
+            "username": "rogue_admin2",
             "password": "StrongPassword!1",
-            "display_name": "Dr. Kavita Rao",
-            "portal": "DEPARTMENT",
-            "department_role": "FACULTY",
+            "display_name": "Rogue Admin",
+            "portal": "ADMIN",
         },
     )
-    assert dept_resp.status_code == 201, dept_resp.text
-    dept_data = dept_resp.json()
-    assert dept_data["user"]["role"] == "FACULTY"
-    assert dept_data["user"]["roll_number"] is None
-    assert client.get("/api/documents", headers=_auth_header(dept_data["access_token"])).status_code == 200
-    assert client.get("/api/audit", headers=_auth_header(dept_data["access_token"])).status_code == 403
+    assert admin_attempt.status_code == 403
+    assert admin_attempt.json()["code"] == "SIGNUP_STUDENT_ONLY"
 
-    # Duplicate username rejected
+    # Existing department/admin users sign in via /auth/login
+    admin_login = _login(client, "admin", "AdminDemo!2025")
+    assert admin_login["user"]["role"] == "ADMIN"
+    assert client.get("/api/audit", headers=_auth_header(admin_login["access_token"])).status_code == 200
+
+    # Duplicate student username rejected
     dup = client.post(
         "/api/auth/signup",
         json={
-            "username": "dept_faculty",
+            "username": "stu_new",
             "password": "StrongPassword!1",
             "display_name": "Duplicate",
-            "portal": "DEPARTMENT",
+            "portal": "STUDENT",
+            "roll_number": "22BTCS106",
         },
     )
     assert dup.status_code == 409
