@@ -22,6 +22,7 @@ from app.db import (
     get_intelligence_callable,
     get_settings,
 )
+from app.document_agent import assistant_router
 from app.documents import documents_router
 from app.graph import graph_router
 from app.search import audit_router, search_router
@@ -148,6 +149,7 @@ def create_app() -> FastAPI:
     app.include_router(search_router, prefix="/api")
     app.include_router(graph_router, prefix="/api")
     app.include_router(audit_router, prefix="/api")
+    app.include_router(assistant_router, prefix="/api")
 
     return app
 
