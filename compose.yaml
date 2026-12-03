@@ -1,5 +1,11 @@
 name: campusvault
 
+x-backend-env-files: &backend_env_files
+  - path: ./.env
+    required: false
+  - path: ./backend/.env
+    required: false
+
 services:
   db:
     image: pgvector/pgvector:pg16
@@ -28,14 +34,9 @@ services:
     depends_on:
       db:
         condition: service_healthy
+    env_file: *backend_env_files
     environment:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-campusvault}:${POSTGRES_PASSWORD:-campusvault_dev_pw}@db:5432/${POSTGRES_DB:-campusvault}
-      JWT_SECRET: ${JWT_SECRET:-dev-only-jwt-secret-change-in-production-32bytes}
-      SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:-AdminDemo!2025}
-      SEED_STAFF_PASSWORD: ${SEED_STAFF_PASSWORD:-StaffDemo!2025}
-      SEED_FACULTY_PASSWORD: ${SEED_FACULTY_PASSWORD:-FacultyDemo!2025}
-      SEED_VIEWER_PASSWORD: ${SEED_VIEWER_PASSWORD:-ViewerDemo!2025}
-      SEED_STUDENT_PASSWORD: ${SEED_STUDENT_PASSWORD:-StudentDemo!2025}
     command: ["sh", "-c", "python -m app.db init && python -m app.db seed"]
 
   api:
@@ -48,30 +49,13 @@ services:
         condition: service_healthy
       db-init:
         condition: service_completed_successfully
+    env_file: *backend_env_files
     environment:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-campusvault}:${POSTGRES_PASSWORD:-campusvault_dev_pw}@db:5432/${POSTGRES_DB:-campusvault}
-      JWT_SECRET: ${JWT_SECRET:-dev-only-jwt-secret-change-in-production-32bytes}
-      JWT_TTL_MINUTES: ${JWT_TTL_MINUTES:-60}
       STORAGE_DIR: /app/storage
       MODEL_DIR: /app/models
-      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
-      MAX_FILE_BYTES: ${MAX_FILE_BYTES:-52428800}
-      MAX_BATCH: ${MAX_BATCH:-20}
-      MAX_PAGES: ${MAX_PAGES:-200}
-      WORKER_POLL_SECONDS: ${WORKER_POLL_SECONDS:-1}
-      WORKER_LEASE_SECONDS: ${WORKER_LEASE_SECONDS:-120}
-      WORKER_HEARTBEAT_SECONDS: ${WORKER_HEARTBEAT_SECONDS:-20}
-      WORKER_MAX_ATTEMPTS: ${WORKER_MAX_ATTEMPTS:-3}
       HF_HUB_OFFLINE: "1"
       TRANSFORMERS_OFFLINE: "1"
-      SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:-AdminDemo!2025}
-      SEED_STAFF_PASSWORD: ${SEED_STAFF_PASSWORD:-StaffDemo!2025}
-      SEED_FACULTY_PASSWORD: ${SEED_FACULTY_PASSWORD:-FacultyDemo!2025}
-      SEED_VIEWER_PASSWORD: ${SEED_VIEWER_PASSWORD:-ViewerDemo!2025}
-      SEED_STUDENT_PASSWORD: ${SEED_STUDENT_PASSWORD:-StudentDemo!2025}
-      ASSISTANT_LLM_PROVIDER: ${ASSISTANT_LLM_PROVIDER:-extractive}
-      ASSISTANT_LLM_MODEL: ${ASSISTANT_LLM_MODEL:-gemini-flash-latest}
-      ASSISTANT_LLM_API_KEY: ${ASSISTANT_LLM_API_KEY:-}
     ports:
       - "${API_PORT:-8000}:8000"
     volumes:
@@ -94,21 +78,13 @@ services:
         condition: service_healthy
       db-init:
         condition: service_completed_successfully
+    env_file: *backend_env_files
     environment:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-campusvault}:${POSTGRES_PASSWORD:-campusvault_dev_pw}@db:5432/${POSTGRES_DB:-campusvault}
-      JWT_SECRET: ${JWT_SECRET:-dev-only-jwt-secret-change-in-production-32bytes}
       STORAGE_DIR: /app/storage
       MODEL_DIR: /app/models
-      MAX_FILE_BYTES: ${MAX_FILE_BYTES:-52428800}
-      MAX_PAGES: ${MAX_PAGES:-200}
-      WORKER_POLL_SECONDS: ${WORKER_POLL_SECONDS:-1}
-      WORKER_LEASE_SECONDS: ${WORKER_LEASE_SECONDS:-120}
-      WORKER_HEARTBEAT_SECONDS: ${WORKER_HEARTBEAT_SECONDS:-20}
-      WORKER_MAX_ATTEMPTS: ${WORKER_MAX_ATTEMPTS:-3}
       HF_HUB_OFFLINE: "1"
       TRANSFORMERS_OFFLINE: "1"
-      OMP_NUM_THREADS: ${OMP_NUM_THREADS:-2}
-      TORCH_NUM_THREADS: ${TORCH_NUM_THREADS:-2}
     command: ["python", "-m", "app.worker"]
     volumes:
       - ./backend/storage:/app/storage
