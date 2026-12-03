@@ -2,12 +2,15 @@ import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Archive, ArrowDownToLine, Check, ChevronDown, ChevronRight, CircleHelp, CloudUpload, FileImage, FileSearch, FileText, FolderClosed, LayoutDashboard, Link2, LockKeyhole, LogOut, Menu, MoreHorizontal, Plus, Search, Settings2, ShieldCheck, SlidersHorizontal, X } from 'lucide-react'
 import './style.css'
+import AuthPage, { type AuthUser } from './AuthPage'
 import KnowledgeGraph from './KnowledgeGraph'
 import UploadLab from './UploadLab'
 
 type View = 'Overview' | 'Upload lab' | 'Documents' | 'Needs review' | 'Related records' | 'Settings'
-type Role = 'Staff' | 'Student'
-type RecordItem = { name: string; category: string; group: string; date: string; type: string; owner: string; status: string; restricted?: boolean; studentAllowed?: boolean }
+type RecordItem = { id?: string; name: string; category: string; group: string; date: string; type: string; owner: string; status: string; restricted?: boolean; studentAllowed?: boolean }
+
+const TOKEN_KEY = 'campusvault_token'
+const apiBase = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/$/, '')
 
 const TODAY_LABEL = new Intl.DateTimeFormat('en-GB', {
   weekday: 'long',
@@ -17,12 +20,14 @@ const TODAY_LABEL = new Intl.DateTimeFormat('en-GB', {
 }).format(new Date()).toUpperCase()
 
 const NAV: { label: View; icon: React.ComponentType<{ size?: number; strokeWidth?: number }> }[] = [
-  { label: 'Overview', icon: LayoutDashboard }, { label: 'Upload lab', icon: CloudUpload },
-  { label: 'Documents', icon: FolderClosed }, { label: 'Needs review', icon: FileSearch },
+  { label: 'Overview', icon: LayoutDashboard },
+  { label: 'Upload lab', icon: CloudUpload },
+  { label: 'Documents', icon: FolderClosed },
+  { label: 'Needs review', icon: FileSearch },
   { label: 'Related records', icon: Link2 },
 ]
 
-const records: RecordItem[] = [
+const sampleRecords: RecordItem[] = [
   { name: 'AI Research Grant Sanction.pdf', category: 'Grant sanction', group: 'Department', date: '14 Aug 2025', type: 'PDF', owner: 'Dr. Meera Shah', status: 'Classified' },
   { name: 'Patent Application — IoT Sensor.pdf', category: 'Patent', group: 'Faculty', date: '12 Aug 2025', type: 'PDF', owner: 'Prof. A. Menon', status: 'Classified' },
   { name: 'Internship Certificate — Aarav.pdf', category: 'Internship', group: 'Students', date: '08 Aug 2025', type: 'PDF', owner: 'Aarav Patel', status: 'Classified', studentAllowed: true },
@@ -34,15 +39,37 @@ const records: RecordItem[] = [
   { name: 'Exam disciplinary notice.pdf', category: 'UFM / disciplinary', group: 'Students', date: '29 Jul 2025', type: 'PDF', owner: 'Examination office', status: 'Restricted', restricted: true },
 ]
 
-const categories = [
-  { label: 'Faculty', count: '428', icon: 'F', tint: 'rose', description: 'Research, patents & evaluations' },
-  { label: 'Department', count: '1,184', icon: 'D', tint: 'olive', description: 'Grants, notices & records' },
-  { label: 'Students', count: '846', icon: 'S', tint: 'blue', description: 'Internships, projects & forms' },
-]
+function initialsOf(name: string) {
+  const parts = name.trim().split(/\s+/).filter(Boolean)
+  if (!parts.length) return 'CV'
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase()
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase()
+}
+
+function formatGroup(group: string) {
+  if (group === 'FACULTY') return 'Faculty'
+  if (group === 'DEPARTMENT') return 'Department'
+  if (group === 'STUDENT') return 'Students'
+  return 'Needs review'
+}
+
+function formatStatus(status: string) {
+  if (status === 'READY') return 'Classified'
+  if (status === 'NEEDS_REVIEW') return 'Needs review'
+  if (status === 'PROCESSING') return 'Processing'
+  return status
+}
+
+function formatCategory(category: string) {
+  return category.replace(/_/g, ' ').toLowerCase().replace(/\b\w/g, c => c.toUpperCase())
+}
 
 function App() {
+  const [token, setToken] = useState<string>(() => window.localStorage.getItem(TOKEN_KEY) || '')
+  const [user, setUser] = useState<AuthUser | null>(null)
+  const [authLoading, setAuthLoading] = useState<boolean>(() => Boolean(window.localStorage.getItem(TOKEN_KEY)))
+
   const [view, setView] = useState<View>('Overview')
-  const [role, setRole] = useState<Role>('Staff')
   const [menuOpen, setMenuOpen] = useState(false)
   const [profileMenuOpen, setProfileMenuOpen] = useState(false)
   const profileMenuRef = useRef<HTMLDivElement>(null)
@@ -152,6 +179,17 @@ function App() {
   }, [liveRecords, student])
 
   const reviewRecords = useMemo(() => visibleRecords.filter(r => r.status === 'Needs review'), [visibleRecords])
+  const reviewCount = reviewRecords.length
+
+  const categories = useMemo(() => {
+    const countFor = (label: string) => String(visibleRecords.filter(r => r.group === label).length)
+    return [
+      { label: 'Faculty', count: countFor('Faculty'), icon: 'F', tint: 'rose', description: 'Research, patents & evaluations' },
+      { label: 'Department', count: countFor('Department'), icon: 'D', tint: 'olive', description: 'Grants, notices & records' },
+      { label: 'Students', count: countFor('Students'), icon: 'S', tint: 'blue', description: 'Internships, projects & forms' },
+    ]
+  }, [visibleRecords])
+
   const filtered = useMemo(() => visibleRecords.filter(r => {
     const term = query.trim().toLowerCase()
     const matches = !term || `${r.name} ${r.category} ${r.owner} ${r.date}`.toLowerCase().includes(term)
@@ -160,7 +198,10 @@ function App() {
     return matches && (group === 'All groups' || r.group === group)
   }), [visibleRecords, query, group])
 
-  useEffect(() => { if (!allowedViews.includes(view)) setView('Overview'); setSelected(null) }, [role])
+  useEffect(() => {
+    if (!allowedViews.includes(view)) setView('Overview')
+    setSelected(null)
+  }, [allowedViews, view])
   useEffect(() => { if (!notice) return; const timer = window.setTimeout(() => setNotice(''), 5000); return () => window.clearTimeout(timer) }, [notice])
   useEffect(() => {
     if (!profileMenuOpen) return
@@ -217,18 +258,23 @@ function App() {
     const url = URL.createObjectURL(blob); const link = document.createElement('a'); link.href = url; link.download = 'campusvault-documents.csv'; link.click(); URL.revokeObjectURL(url)
   }
 
+  if (authLoading) {
+    return <div className="auth-loading">Verifying session…</div>
+  }
+
+  if (!user || !token) {
+    return <AuthPage apiBase={apiBase} onAuthenticated={handleAuthenticated} />
+  }
+
+  const portalLabel = student ? 'Student portal' : 'Department portal'
+
   return <div className="app-shell">
     <div className="sidebar-slot">
       <aside className={`sidebar ${menuOpen ? 'sidebar-open' : ''} ${profileMenuOpen ? 'sidebar-menu-open' : ''}`} aria-label="Sidebar navigation">
         <div className="brand">
           <span className="brand-mark"><span /></span>
-          <div className="brand-copy"><strong>folio</strong><small>DOCUMENT HUB</small></div>
+          <div className="brand-copy"><strong>CampusVault</strong><small>{student ? 'STUDENT PORTAL' : 'DEPARTMENT PORTAL'}</small></div>
           <button className="mobile-close icon-button" aria-label="Close navigation" onClick={() => setMenuOpen(false)}><X size={19} /></button>
-        </div>
-        <div className="workspace-select" title="Computer Science — Department workspace">
-          <span className="workspace-avatar">CS</span>
-          <span><strong>Computer Science</strong><small>Department workspace</small></span>
-          <ChevronDown size={15} />
         </div>
         <div className="nav-label"><span>WORKSPACE</span></div>
         <nav aria-label="Main navigation">
@@ -263,6 +309,15 @@ function App() {
               >
                 <Settings2 size={16} strokeWidth={1.8} />
                 <span>Settings</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="profile-menu-item danger"
+                onClick={signOut}
+              >
+                <LogOut size={16} strokeWidth={1.8} />
+                <span>Sign out</span>
               </button>
             </div>
           )}
